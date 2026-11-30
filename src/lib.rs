@@ -809,7 +809,7 @@ mod tests {
         wal.append("first", "ok").unwrap();
         wal.append("torn", &"x".repeat(3_000)).unwrap();
         let mut storage = wal.into_storage();
-        storage.simulate_crash();
+        storage.simulate_crash().unwrap();
         storage.cfg.tear_after_writes = None;
         let mut recovered = WalEngine::with_storage(storage).unwrap();
         assert_eq!(recovered.len(), 1);
@@ -833,7 +833,7 @@ mod tests {
         wal.append("volatile", "value").unwrap();
 
         let mut storage = wal.into_storage();
-        storage.simulate_crash();
+        storage.simulate_crash().unwrap();
 
         let reopened = WalEngine::with_storage(storage).unwrap();
         assert!(reopened.is_empty());
@@ -851,7 +851,7 @@ mod tests {
         wal.append("torn", &large_value).unwrap();
 
         let mut storage = wal.into_storage();
-        storage.simulate_crash();
+        storage.simulate_crash().unwrap();
 
         let reopened = WalEngine::with_storage(storage).unwrap();
         assert!(reopened.is_empty());
