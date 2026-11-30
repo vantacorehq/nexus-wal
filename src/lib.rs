@@ -802,7 +802,7 @@ mod tests {
         assert_eq!(recovered.durable_len() % PAGE_SIZE as u64, 0);
         recovered.append("after", "ok").unwrap();
         let storage = recovered.into_storage();
-        let reopened = WalEngine::with_storage(storage).unwrap();
+        let mut reopened = WalEngine::with_storage(storage).unwrap();
         let records = reopened.recover_records().unwrap();
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].key, "first");
