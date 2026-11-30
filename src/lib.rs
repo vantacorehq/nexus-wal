@@ -109,7 +109,10 @@ pub fn decode_records(buffer: &[u8]) -> DecodeResult {
                 };
             }
         };
-        let payload_size = match 8usize.checked_add(key_len).and_then(|n| n.checked_add(val_len)) {
+        let payload_size = match 8usize
+            .checked_add(key_len)
+            .and_then(|n| n.checked_add(val_len))
+        {
             Some(n) => n,
             None => {
                 return DecodeResult {
@@ -264,8 +267,9 @@ impl Storage for FaultyStorage {
                 buf.truncate(buf.len() / 2);
             }
         }
-        let start = usize::try_from(offset)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "offset exceeds address space"))?;
+        let start = usize::try_from(offset).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidInput, "offset exceeds address space")
+        })?;
         let end = start
             .checked_add(buf.len())
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "write range overflow"))?;
@@ -296,8 +300,9 @@ impl Storage for FaultyStorage {
         Ok(self.data.len() as u64)
     }
     fn truncate(&mut self, len: u64) -> io::Result<()> {
-        let len = usize::try_from(len)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "length exceeds address space"))?;
+        let len = usize::try_from(len).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidInput, "length exceeds address space")
+        })?;
         self.data.truncate(len);
         Ok(())
     }
