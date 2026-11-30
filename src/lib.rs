@@ -71,6 +71,15 @@ pub fn decode_records(buffer: &[u8]) -> DecodeResult {
                 stop_offset: offset,
             };
         }
+        // A flushed page is zero-padded. Skip a complete zero-filled page
+        // when later pages contain additional committed records.
+        let page_end = ((offset / PAGE_SIZE) + 1) * PAGE_SIZE;
+        if page_end <= buffer.len()
+            && buffer[offset..page_end].iter().all(|&byte| byte == 0)
+        {
+            offset = page_end;
+            continue;
+        }
         if buffer.len().saturating_sub(offset) < 12 {
             return DecodeResult {
                 records,
