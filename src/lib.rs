@@ -331,7 +331,10 @@ impl FaultyStorage {
 impl Storage for FaultyStorage {
     fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
         self.write_count = self.write_count.saturating_add(1);
-        let mut buf = data.to_vec();
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(data.len())
+            .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
+        buf.extend_from_slice(data);
         if self.cfg.bit_flip_prob > 0.0 && !buf.is_empty() {
             let seed = self.write_count.wrapping_mul(0x9E37_79B9);
             if (seed % 1000) as f64 / 1000.0 < self.cfg.bit_flip_prob {
@@ -372,7 +375,11 @@ impl Storage for FaultyStorage {
     }
     fn sync_data(&mut self) -> io::Result<()> {
         if !self.cfg.drop_sync {
-            self.durable_data.clone_from(&self.data);
+            self.durable_data.clear();
+            self.durable_data
+                .try_reserve(self.data.len())
+                .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
+            self.durable_data.extend_from_slice(&self.data);
         }
         Ok(())
     }
