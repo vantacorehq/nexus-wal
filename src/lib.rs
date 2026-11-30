@@ -294,7 +294,8 @@ impl Storage for FaultyStorage {
         Ok(self.data.len() as u64)
     }
     fn truncate(&mut self, len: u64) -> io::Result<()> {
-        let len = usize::try_from(len).unwrap_or(usize::MAX);
+        let len = usize::try_from(len)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "length exceeds address space"))?;
         self.data.truncate(len);
         Ok(())
     }
@@ -427,11 +428,12 @@ impl<S: Storage> WalEngine<S> {
 
     pub fn truncate_to(&mut self, n: u64) -> io::Result<()> {
         let records = self.recover_records()?;
-        if n as usize >= records.len() {
+        let keep = usize::try_from(n).unwrap_or(usize::MAX);
+        if keep >= records.len() {
             return Ok(());
         }
         let mut new_data = Vec::new();
-        for r in records.iter().take(n as usize) {
+        for r in records.iter().take(keep) {
             new_data.extend_from_slice(&encode_record(&r.key, &r.value));
         }
         let unaligned = new_data.len() % PAGE_SIZE;
