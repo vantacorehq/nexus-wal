@@ -3,9 +3,9 @@
 //! High-performance, zero-dependency Write-Ahead Log (WAL) engine in pure Rust.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Seek, SeekFrom, Write};
 #[cfg(not(any(unix, windows)))]
 use std::io::Read;
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::Path;
 
 pub fn crc32(data: &[u8]) -> u32 {
@@ -76,9 +76,7 @@ pub fn decode_records(buffer: &[u8]) -> DecodeResult {
         // A flushed page is zero-padded. Skip a complete zero-filled page
         // when later pages contain additional committed records.
         let page_end = ((offset / PAGE_SIZE) + 1) * PAGE_SIZE;
-        if page_end <= buffer.len()
-            && buffer[offset..page_end].iter().all(|&byte| byte == 0)
-        {
+        if page_end <= buffer.len() && buffer[offset..page_end].iter().all(|&byte| byte == 0) {
             offset = page_end;
             continue;
         }
