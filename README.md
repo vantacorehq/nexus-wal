@@ -6,7 +6,7 @@
 
 **ZERO-DEPENDENCY WRITE-AHEAD LOG ENGINE.**
 
-High-performance, pure-Rust append-only log built for crash consistency, durability and low-latency storage systems.
+A pure-Rust append-only log prototype with checksummed records, explicit durability barriers, page-aligned writes, and deterministic fault injection.
 
 ## What is NEXUS-WAL?
 
@@ -24,10 +24,10 @@ NEXUS-WAL is a small pure-Rust append-only log with:
 
 | Property              | Guarantee                                                                 |
 |-----------------------|---------------------------------------------------------------------------|
-| Durability            | After a successful `append` / `flush` the record survives process crash  |
+| Durability            | Successful `append` / `flush` calls `Storage::sync_data`; actual persistence depends on the storage implementation and filesystem |
 | Recovery              | CRC mismatch or truncated tail → record is discarded, earlier records OK |
 | Panic-freedom         | `decode_records` never panics on arbitrary bytes                         |
-| Thread-safety         | Single-writer (the `WalEngine` handle is `!Sync` by design)              |
+| Writer model          | Mutating methods require `&mut self`, so a handle has one active writer at a time |
 | Dependencies          | Zero runtime crates                                                      |
 | Worst-case append     | O(1) amortized (group commit + page pad)                                 |
 
@@ -69,8 +69,8 @@ let mut wal = WalEngine::with_storage(storage)?;
 
 ```rust
 // Buffer many records, then one fsync for the whole group.
-wal.append_buffered("k1", "v1");
-wal.append_buffered("k2", "v2");
+wal.append_buffered("k1", "v1")?;
+wal.append_buffered("k2", "v2")?;
 wal.flush()?;   // pads to 4 KiB boundary + single sync_data
 ```
 
@@ -81,18 +81,19 @@ cargo install cargo-fuzz
 cargo fuzz run decode
 ```
 
-The fuzzer feeds completely random bytes into `decode_records`. The function is required to never panic.
+The fuzzer feeds arbitrary bytes into `decode_records`. The decoder checks bounds, checksums, and UTF-8 before returning records; malformed tails are reported with a stop reason.
 
-On open, the engine scans the existing file, retains valid records, and truncates
-the first incomplete or checksum-invalid tail before accepting new appends.
+On open, the engine scans the existing file, retains valid records, truncates the first incomplete, checksum-invalid, or invalid-UTF-8 record, then restores the next write offset to a 4 KiB boundary before accepting new appends. The current recovery path reads the WAL into memory, so this implementation is intended as a compact engine component rather than an unbounded multi-terabyte log service.
 The recovery reader handles short reads rather than assuming one read fills the
 entire WAL buffer.
 
-`FaultyStorage::drop_sync` deliberately violates the storage durability
+`FaultyStorage` is a deterministic test double. `drop_sync` deliberately violates the storage durability
 contract: `sync_data` reports success without advancing its durable image.
 Calling `simulate_crash` then discards those volatile writes. This is a fault
 model for testing how a storage layer that lies about persistence can break
 application-level durability; it is not normal `FileStorage` behavior.
+
+CRC32 detects accidental corruption; it is not an authentication mechanism and does not protect against an attacker who can rewrite records and checksums. `FileStorage` relies on the platform filesystem's `sync_data` semantics; this library does not currently fsync a newly created parent directory.
 
 ## Build & test
 
