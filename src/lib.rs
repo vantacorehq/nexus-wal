@@ -454,7 +454,7 @@ impl<S: Storage> WalEngine<S> {
         let next_records = self
             .records
             .checked_add(1)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::Other, "WAL record counter exhausted"))?;
+            .ok_or_else(|| io::Error::other("WAL record counter exhausted"))?;
         self.pending
             .try_reserve(rec.len())
             .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
@@ -484,7 +484,7 @@ impl<S: Storage> WalEngine<S> {
         let next_records = self
             .records
             .checked_add(count)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::Other, "WAL record counter exhausted"))?;
+            .ok_or_else(|| io::Error::other("WAL record counter exhausted"))?;
         self.pending
             .try_reserve(batch.len())
             .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
