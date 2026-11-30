@@ -423,6 +423,7 @@ impl<S: Storage> WalEngine<S> {
         self.durable_offset
     }
 
+    /// Append to the in-memory group buffer. This record is not durable until `flush` succeeds.
     pub fn append_buffered(&mut self, key: &str, value: &str) -> io::Result<()> {
         let rec = encode_record(key, value)?;
         let next_records = self.records.checked_add(1).ok_or_else(|| {
@@ -486,7 +487,11 @@ impl<S: Storage> WalEngine<S> {
         Ok(())
     }
 
+    /// Flush pending records, then recover the durable log and repair a torn tail.
     pub fn recover_records(&mut self) -> io::Result<Vec<Record>> {
+        if !self.pending.is_empty() {
+            self.flush()?;
+        }
         let len = self.storage.len()?;
         let capacity = usize::try_from(len)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "WAL exceeds address space"))?;
@@ -541,6 +546,8 @@ impl<S: Storage> WalEngine<S> {
         Ok(decoded.records)
     }
 
+    /// Keep only the first `n` records. Rewrites the file in place; a storage failure
+    /// during this operation can leave a partial replacement and requires recovery.
     pub fn truncate_to(&mut self, n: u64) -> io::Result<()> {
         let records = self.recover_records()?;
         let keep = usize::try_from(n).unwrap_or(usize::MAX);
