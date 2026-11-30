@@ -34,6 +34,7 @@ pub enum StopReason {
     End,
     Truncated,
     CrcMismatch,
+    InvalidUtf8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,17 +44,27 @@ pub struct DecodeResult {
     pub stop_offset: usize,
 }
 
-pub fn encode_record(key: &str, value: &str) -> Vec<u8> {
+pub fn encode_record(key: &str, value: &str) -> io::Result<Vec<u8>> {
     let key_bytes = key.as_bytes();
     let value_bytes = value.as_bytes();
-    let mut payload = Vec::with_capacity(8 + key_bytes.len() + value_bytes.len() + 4);
-    payload.extend_from_slice(&(key_bytes.len() as u32).to_le_bytes());
-    payload.extend_from_slice(&(value_bytes.len() as u32).to_le_bytes());
+    let key_len = u32::try_from(key_bytes.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "key exceeds u32 length"))?;
+    let value_len = u32::try_from(value_bytes.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "value exceeds u32 length"))?;
+    let capacity = 12usize
+        .checked_add(key_bytes.len())
+        .and_then(|n| n.checked_add(value_bytes.len()))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "record length overflow"))?;
+    let mut payload = Vec::new();
+    payload.try_reserve_exact(capacity)
+        .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
+    payload.extend_from_slice(&key_len.to_le_bytes());
+    payload.extend_from_slice(&value_len.to_le_bytes());
     payload.extend_from_slice(key_bytes);
     payload.extend_from_slice(value_bytes);
     let checksum = crc32(&payload);
     payload.extend_from_slice(&checksum.to_le_bytes());
-    payload
+    Ok(payload)
 }
 
 fn read_u32(buf: &[u8], offset: usize) -> Option<u32> {
@@ -149,8 +160,14 @@ pub fn decode_records(buffer: &[u8]) -> DecodeResult {
                 stop_offset: offset,
             };
         }
-        let key = String::from_utf8_lossy(&payload[8..8 + key_len]).into_owned();
-        let value = String::from_utf8_lossy(&payload[8 + key_len..]).into_owned();
+        let key = match std::str::from_utf8(&payload[8..8 + key_len]) {
+            Ok(value) => value.to_owned(),
+            Err(_) => return DecodeResult { records, stop: StopReason::InvalidUtf8, stop_offset: offset },
+        };
+        let value = match std::str::from_utf8(&payload[8 + key_len..]) {
+            Ok(value) => value.to_owned(),
+            Err(_) => return DecodeResult { records, stop: StopReason::InvalidUtf8, stop_offset: offset },
+        };
         records.push(Record { key, value });
         offset = record_end;
     }
@@ -363,21 +380,42 @@ impl<S: Storage> WalEngine<S> {
         self.durable_offset
     }
 
-    pub fn append_buffered(&mut self, key: &str, value: &str) {
-        let rec = encode_record(key, value);
+    pub fn append_buffered(&mut self, key: &str, value: &str) -> io::Result<()> {
+        let rec = encode_record(key, value)?;
+        let next_records = self.records.checked_add(1).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::Other, "WAL record counter exhausted")
+        })?;
+        self.pending.try_reserve(rec.len())
+            .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
         self.pending.extend_from_slice(&rec);
-        self.records += 1;
+        self.records = next_records;
+        Ok(())
     }
 
     pub fn append(&mut self, key: &str, value: &str) -> io::Result<()> {
-        self.append_buffered(key, value);
+        self.append_buffered(key, value)?;
         self.flush()
     }
 
     pub fn append_batch(&mut self, entries: &[(&str, &str)]) -> io::Result<()> {
-        for &(k, v) in entries {
-            self.append_buffered(k, v);
+        let mut batch = Vec::new();
+        let mut count = 0u64;
+        for &(key, value) in entries {
+            let record = encode_record(key, value)?;
+            batch.try_reserve(record.len())
+                .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
+            batch.extend_from_slice(&record);
+            count = count.checked_add(1).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "batch record count overflow")
+            })?;
         }
+        let next_records = self.records.checked_add(count).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::Other, "WAL record counter exhausted")
+        })?;
+        self.pending.try_reserve(batch.len())
+            .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
+        self.pending.extend_from_slice(&batch);
+        self.records = next_records;
         self.flush()
     }
 
@@ -471,7 +509,7 @@ mod tests {
 
     #[test]
     fn encode_decode_roundtrip() {
-        let bytes = encode_record("user:1001", "balance: 5000");
+        let bytes = encode_record("user:1001", "balance: 5000").unwrap();
         let decoded = decode_records(&bytes);
         assert_eq!(decoded.stop, StopReason::End);
         assert_eq!(decoded.records.len(), 1);
@@ -480,7 +518,7 @@ mod tests {
 
     #[test]
     fn crc_mismatch_is_rejected() {
-        let mut bytes = encode_record("k", "v");
+        let mut bytes = encode_record("k", "v").unwrap();
         *bytes.last_mut().unwrap() ^= 0xff;
         let decoded = decode_records(&bytes);
         assert_eq!(decoded.stop, StopReason::CrcMismatch);
@@ -489,8 +527,8 @@ mod tests {
 
     #[test]
     fn truncated_tail() {
-        let mut bytes = encode_record("a", "1");
-        bytes.extend_from_slice(&encode_record("b", "2"));
+        let mut bytes = encode_record("a", "1").unwrap();
+        bytes.extend_from_slice(&encode_record("b", "2").unwrap());
         bytes.pop();
         let decoded = decode_records(&bytes);
         assert_eq!(decoded.stop, StopReason::Truncated);
@@ -500,7 +538,7 @@ mod tests {
     #[test]
     fn empty_and_padding() {
         assert_eq!(decode_records(&[]).stop, StopReason::End);
-        let mut bytes = encode_record("x", "y");
+        let mut bytes = encode_record("x", "y").unwrap();
         bytes.resize(4096, 0);
         let decoded = decode_records(&bytes);
         assert_eq!(decoded.stop, StopReason::End);
