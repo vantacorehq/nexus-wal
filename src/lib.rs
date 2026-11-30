@@ -323,8 +323,14 @@ impl FaultyStorage {
 
     /// Simulate process or machine loss: discard writes not covered by a
     /// successful durability barrier.
-    pub fn simulate_crash(&mut self) {
-        self.data.clone_from(&self.durable_data);
+    pub fn simulate_crash(&mut self) -> io::Result<()> {
+        let mut recovered = Vec::new();
+        recovered
+            .try_reserve_exact(self.durable_data.len())
+            .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
+        recovered.extend_from_slice(&self.durable_data);
+        self.data = recovered;
+        Ok(())
     }
 }
 
@@ -375,11 +381,12 @@ impl Storage for FaultyStorage {
     }
     fn sync_data(&mut self) -> io::Result<()> {
         if !self.cfg.drop_sync {
-            self.durable_data.clear();
-            self.durable_data
-                .try_reserve(self.data.len())
+            let mut durable = Vec::new();
+            durable
+                .try_reserve_exact(self.data.len())
                 .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
-            self.durable_data.extend_from_slice(&self.data);
+            durable.extend_from_slice(&self.data);
+            self.durable_data = durable;
         }
         Ok(())
     }
@@ -761,7 +768,7 @@ mod tests {
         wal.append("durable", "value").unwrap();
 
         let mut storage = wal.into_storage();
-        storage.simulate_crash();
+        storage.simulate_crash().unwrap();
 
         let mut reopened = WalEngine::with_storage(storage).unwrap();
         assert_eq!(reopened.len(), 1);
