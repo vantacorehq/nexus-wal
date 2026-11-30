@@ -585,6 +585,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn crc32_matches_standard_check_vector() {
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+    }
+
+    #[test]
     fn encode_decode_roundtrip() {
         let bytes = encode_record("user:1001", "balance: 5000").unwrap();
         let decoded = decode_records(&bytes);
@@ -668,6 +673,22 @@ mod tests {
         let records = wal.recover_records().unwrap();
         assert_eq!(records.iter().map(|record| record.key.as_str()).collect::<Vec<_>>(), vec!["a", "b"]);
         assert_eq!(wal.len(), 2);
+    }
+
+    #[test]
+    fn file_storage_roundtrip_survives_reopen() {
+        let path = std::env::temp_dir().join(format!("nexus-wal-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut wal = WalEngine::open(&path).unwrap();
+            wal.append("persisted", "record").unwrap();
+        }
+        let mut reopened = WalEngine::open(&path).unwrap();
+        let records = reopened.recover_records().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].key, "persisted");
+        drop(reopened);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
