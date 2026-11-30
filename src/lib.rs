@@ -35,6 +35,7 @@ pub enum StopReason {
     Truncated,
     CrcMismatch,
     InvalidUtf8,
+    AllocationFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,14 +173,29 @@ pub fn decode_records(buffer: &[u8]) -> DecodeResult {
                 stop_offset: offset,
             };
         }
-        let key = match std::str::from_utf8(&payload[8..8 + key_len]) {
-            Ok(value) => value.to_owned(),
+        let key_bytes = &payload[8..8 + key_len];
+        let value_bytes = &payload[8 + key_len..];
+        let key_text = match std::str::from_utf8(key_bytes) {
+            Ok(value) => value,
             Err(_) => return DecodeResult { records, stop: StopReason::InvalidUtf8, stop_offset: offset },
         };
-        let value = match std::str::from_utf8(&payload[8 + key_len..]) {
-            Ok(value) => value.to_owned(),
+        let value_text = match std::str::from_utf8(value_bytes) {
+            Ok(value) => value,
             Err(_) => return DecodeResult { records, stop: StopReason::InvalidUtf8, stop_offset: offset },
         };
+        let mut key = String::new();
+        if key.try_reserve(key_text.len()).is_err() {
+            return DecodeResult { records, stop: StopReason::AllocationFailed, stop_offset: offset };
+        }
+        key.push_str(key_text);
+        let mut value = String::new();
+        if value.try_reserve(value_text.len()).is_err() {
+            return DecodeResult { records, stop: StopReason::AllocationFailed, stop_offset: offset };
+        }
+        value.push_str(value_text);
+        if records.try_reserve(1).is_err() {
+            return DecodeResult { records, stop: StopReason::AllocationFailed, stop_offset: offset };
+        }
         records.push(Record { key, value });
         offset = record_end;
     }
@@ -496,6 +512,9 @@ impl<S: Storage> WalEngine<S> {
         buf.truncate(read);
 
         let decoded = decode_records(&buf);
+        if decoded.stop == StopReason::AllocationFailed {
+            return Err(io::Error::new(io::ErrorKind::OutOfMemory, "unable to allocate WAL recovery records"));
+        }
         let valid_end = if decoded.stop == StopReason::End {
             read
         } else {
@@ -538,6 +557,8 @@ impl<S: Storage> WalEngine<S> {
         let unaligned = new_data.len() % PAGE_SIZE;
         if unaligned != 0 {
             let pad = PAGE_SIZE - unaligned;
+            new_data.try_reserve(pad)
+                .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
             new_data.resize(new_data.len() + pad, 0);
         }
         self.storage.truncate(0)?;
