@@ -86,7 +86,10 @@ pub fn decode_records(buffer: &[u8]) -> DecodeResult {
         }
         // A flushed page is zero-padded. Skip a complete zero-filled page
         // when later pages contain additional committed records.
-        let page_end = ((offset / PAGE_SIZE) + 1) * PAGE_SIZE;
+        let page_end = (offset / PAGE_SIZE)
+            .checked_add(1)
+            .and_then(|page| page.checked_mul(PAGE_SIZE))
+            .unwrap_or(buffer.len());
         if page_end <= buffer.len() && buffer[offset..page_end].iter().all(|&byte| byte == 0) {
             offset = page_end;
             continue;
@@ -152,7 +155,16 @@ pub fn decode_records(buffer: &[u8]) -> DecodeResult {
             }
         };
         let payload = &buffer[offset..offset + payload_size];
-        let stored_crc = read_u32(buffer, offset + payload_size).unwrap();
+        let stored_crc = match read_u32(buffer, offset + payload_size) {
+            Some(value) => value,
+            None => {
+                return DecodeResult {
+                    records,
+                    stop: StopReason::Truncated,
+                    stop_offset: offset,
+                };
+            }
+        };
         if stored_crc != crc32(payload) {
             return DecodeResult {
                 records,
@@ -254,7 +266,12 @@ pub struct FaultyStorage {
 }
 
 impl FaultyStorage {
-    pub fn new(cfg: FaultConfig) -> Self {
+    pub fn new(mut cfg: FaultConfig) -> Self {
+        cfg.bit_flip_prob = if cfg.bit_flip_prob.is_finite() {
+            cfg.bit_flip_prob.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         Self {
             data: Vec::new(),
             durable_data: Vec::new(),
