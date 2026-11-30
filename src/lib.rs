@@ -407,7 +407,10 @@ impl<S: Storage> WalEngine<S> {
                 break;
             }
             if n > capacity - read {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "storage returned an invalid read length"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "storage returned an invalid read length",
+                ));
             }
             read += n;
         }
@@ -531,10 +534,13 @@ mod tests {
         let mut reopened = WalEngine::with_storage(storage).unwrap();
         assert_eq!(reopened.len(), 1);
         let records = reopened.recover_records().unwrap();
-        assert_eq!(records, vec![Record {
-            key: "durable".to_owned(),
-            value: "value".to_owned(),
-        }]);
+        assert_eq!(
+            records,
+            vec![Record {
+                key: "durable".to_owned(),
+                value: "value".to_owned(),
+            }]
+        );
     }
 
     #[test]
@@ -571,5 +577,4 @@ mod tests {
         assert!(reopened.is_empty());
         assert_eq!(reopened.durable_len(), 0);
     }
-
 }
