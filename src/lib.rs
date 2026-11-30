@@ -57,7 +57,8 @@ pub fn encode_record(key: &str, value: &str) -> io::Result<Vec<u8>> {
         .and_then(|n| n.checked_add(value_bytes.len()))
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "record length overflow"))?;
     let mut payload = Vec::new();
-    payload.try_reserve_exact(capacity)
+    payload
+        .try_reserve_exact(capacity)
         .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
     payload.extend_from_slice(&key_len.to_le_bytes());
     payload.extend_from_slice(&value_len.to_le_bytes());
@@ -177,7 +178,13 @@ pub fn decode_records(buffer: &[u8]) -> DecodeResult {
         let value_bytes = &payload[8 + key_len..];
         let key_text = match std::str::from_utf8(key_bytes) {
             Ok(value) => value,
-            Err(_) => return DecodeResult { records, stop: StopReason::InvalidUtf8, stop_offset: offset },
+            Err(_) => {
+                return DecodeResult {
+                    records,
+                    stop: StopReason::InvalidUtf8,
+                    stop_offset: offset,
+                }
+            }
         };
         let value_text = match std::str::from_utf8(value_bytes) {
             Ok(value) => value,
@@ -185,7 +192,11 @@ pub fn decode_records(buffer: &[u8]) -> DecodeResult {
         };
         let mut key = String::new();
         if key.try_reserve(key_text.len()).is_err() {
-            return DecodeResult { records, stop: StopReason::AllocationFailed, stop_offset: offset };
+            return DecodeResult {
+                records,
+                stop: StopReason::AllocationFailed,
+                stop_offset: offset,
+            };
         }
         key.push_str(key_text);
         let mut value = String::new();
@@ -426,10 +437,12 @@ impl<S: Storage> WalEngine<S> {
     /// Append to the in-memory group buffer. This record is not durable until `flush` succeeds.
     pub fn append_buffered(&mut self, key: &str, value: &str) -> io::Result<()> {
         let rec = encode_record(key, value)?;
-        let next_records = self.records.checked_add(1).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::Other, "WAL record counter exhausted")
-        })?;
-        self.pending.try_reserve(rec.len())
+        let next_records = self
+            .records
+            .checked_add(1)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::Other, "WAL record counter exhausted"))?;
+        self.pending
+            .try_reserve(rec.len())
             .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
         self.pending.extend_from_slice(&rec);
         self.records = next_records;
@@ -446,17 +459,20 @@ impl<S: Storage> WalEngine<S> {
         let mut count = 0u64;
         for &(key, value) in entries {
             let record = encode_record(key, value)?;
-            batch.try_reserve(record.len())
+            batch
+                .try_reserve(record.len())
                 .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
             batch.extend_from_slice(&record);
             count = count.checked_add(1).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidInput, "batch record count overflow")
             })?;
         }
-        let next_records = self.records.checked_add(count).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::Other, "WAL record counter exhausted")
-        })?;
-        self.pending.try_reserve(batch.len())
+        let next_records = self
+            .records
+            .checked_add(count)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::Other, "WAL record counter exhausted"))?;
+        self.pending
+            .try_reserve(batch.len())
             .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
         self.pending.extend_from_slice(&batch);
         self.records = next_records;
@@ -477,7 +493,9 @@ impl<S: Storage> WalEngine<S> {
         }
         let written = u64::try_from(self.pending.len())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "WAL write too large"))?;
-        let next_offset = self.durable_offset.checked_add(written)
+        let next_offset = self
+            .durable_offset
+            .checked_add(written)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "WAL offset overflow"))?;
         let offset = self.durable_offset;
         self.storage.write_at(offset, &self.pending)?;
@@ -518,7 +536,10 @@ impl<S: Storage> WalEngine<S> {
 
         let decoded = decode_records(&buf);
         if decoded.stop == StopReason::AllocationFailed {
-            return Err(io::Error::new(io::ErrorKind::OutOfMemory, "unable to allocate WAL recovery records"));
+            return Err(io::Error::new(
+                io::ErrorKind::OutOfMemory,
+                "unable to allocate WAL recovery records",
+            ));
         }
         let valid_end = if decoded.stop == StopReason::End {
             read
@@ -531,7 +552,9 @@ impl<S: Storage> WalEngine<S> {
             valid_end
                 .checked_add(PAGE_SIZE - 1)
                 .map(|value| value / PAGE_SIZE * PAGE_SIZE)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "WAL page offset overflow"))?
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "WAL page offset overflow")
+                })?
         };
         if valid_end as u64 != len || aligned_end as u64 != len {
             self.storage.truncate(valid_end as u64)?;
@@ -557,14 +580,16 @@ impl<S: Storage> WalEngine<S> {
         let mut new_data = Vec::new();
         for r in records.iter().take(keep) {
             let encoded = encode_record(&r.key, &r.value)?;
-            new_data.try_reserve(encoded.len())
+            new_data
+                .try_reserve(encoded.len())
                 .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
             new_data.extend_from_slice(&encoded);
         }
         let unaligned = new_data.len() % PAGE_SIZE;
         if unaligned != 0 {
             let pad = PAGE_SIZE - unaligned;
-            new_data.try_reserve(pad)
+            new_data
+                .try_reserve(pad)
                 .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
             new_data.resize(new_data.len() + pad, 0);
         }
@@ -668,10 +693,17 @@ mod tests {
     fn truncate_to_keeps_exact_record_prefix() {
         let storage = FaultyStorage::new(FaultConfig::default());
         let mut wal = WalEngine::with_storage(storage).unwrap();
-        wal.append_batch(&[("a", "1"), ("b", "2"), ("c", "3")]).unwrap();
+        wal.append_batch(&[("a", "1"), ("b", "2"), ("c", "3")])
+            .unwrap();
         wal.truncate_to(2).unwrap();
         let records = wal.recover_records().unwrap();
-        assert_eq!(records.iter().map(|record| record.key.as_str()).collect::<Vec<_>>(), vec!["a", "b"]);
+        assert_eq!(
+            records
+                .iter()
+                .map(|record| record.key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a", "b"]
+        );
         assert_eq!(wal.len(), 2);
     }
 
