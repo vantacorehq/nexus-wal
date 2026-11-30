@@ -187,9 +187,22 @@ impl Storage for FileStorage {
         self.file.write_all(data)
     }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
-        let mut f = self.file.try_clone()?;
-        f.seek(SeekFrom::Start(offset))?;
-        f.read(buf)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt;
+            self.file.read_at(buf, offset)
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::FileExt;
+            self.file.seek_read(buf, offset)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let mut file = self.file.try_clone()?;
+            file.seek(SeekFrom::Start(offset))?;
+            file.read(buf)
+        }
     }
     fn sync_data(&mut self) -> io::Result<()> {
         self.file.sync_data()
@@ -211,6 +224,7 @@ pub struct FaultConfig {
 
 pub struct FaultyStorage {
     data: Vec<u8>,
+    durable_data: Vec<u8>,
     cfg: FaultConfig,
     write_count: u64,
 }
@@ -219,9 +233,16 @@ impl FaultyStorage {
     pub fn new(cfg: FaultConfig) -> Self {
         Self {
             data: Vec::new(),
+            durable_data: Vec::new(),
             cfg,
             write_count: 0,
         }
+    }
+
+    /// Simulate process or machine loss: discard writes not covered by a
+    /// successful durability barrier.
+    pub fn simulate_crash(&mut self) {
+        self.data.clone_from(&self.durable_data);
     }
 }
 
@@ -241,15 +262,21 @@ impl Storage for FaultyStorage {
                 buf.truncate(buf.len() / 2);
             }
         }
-        let end = offset as usize + buf.len();
+        let start = usize::try_from(offset)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "offset exceeds address space"))?;
+        let end = start
+            .checked_add(buf.len())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "write range overflow"))?;
         if end > self.data.len() {
             self.data.resize(end, 0);
         }
-        self.data[offset as usize..end].copy_from_slice(&buf);
+        self.data[start..end].copy_from_slice(&buf);
         Ok(())
     }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
-        let start = offset as usize;
+        let Ok(start) = usize::try_from(offset) else {
+            return Ok(0);
+        };
         if start >= self.data.len() {
             return Ok(0);
         }
@@ -258,6 +285,9 @@ impl Storage for FaultyStorage {
         Ok(n)
     }
     fn sync_data(&mut self) -> io::Result<()> {
+        if !self.cfg.drop_sync {
+            self.durable_data.clone_from(&self.data);
+        }
         Ok(())
     }
     fn len(&self) -> io::Result<u64> {
@@ -281,25 +311,33 @@ pub struct WalEngine<S: Storage = FileStorage> {
 impl WalEngine<FileStorage> {
     pub fn open<P: AsRef<Path>>(path: P) -> io::Result<Self> {
         let storage = FileStorage::open(path)?;
-        let durable_offset = storage.len()?;
-        Ok(Self {
+        let mut engine = Self {
             storage,
             pending: Vec::new(),
             records: 0,
-            durable_offset,
-        })
+            durable_offset: 0,
+        };
+        engine.recover_records()?;
+        Ok(engine)
     }
 }
 
 impl<S: Storage> WalEngine<S> {
     pub fn with_storage(storage: S) -> io::Result<Self> {
-        let durable_offset = storage.len()?;
-        Ok(Self {
+        let mut engine = Self {
             storage,
             pending: Vec::new(),
             records: 0,
-            durable_offset,
-        })
+            durable_offset: 0,
+        };
+        engine.recover_records()?;
+        Ok(engine)
+    }
+
+    /// Return the underlying storage, for controlled fault-injection tests
+    /// and custom lifecycle management.
+    pub fn into_storage(self) -> S {
+        self.storage
     }
 
     pub fn len(&self) -> u64 {
@@ -351,14 +389,33 @@ impl<S: Storage> WalEngine<S> {
 
     pub fn recover_records(&mut self) -> io::Result<Vec<Record>> {
         let len = self.storage.len()?;
-        let mut buf = vec![0u8; len as usize];
-        if len > 0 {
-            self.storage.read_at(0, &mut buf)?;
+        let capacity = usize::try_from(len)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "WAL exceeds address space"))?;
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(capacity)
+            .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
+        buf.resize(capacity, 0);
+
+        let mut read = 0usize;
+        while read < capacity {
+            let n = self.storage.read_at(read as u64, &mut buf[read..])?;
+            if n == 0 {
+                break;
+            }
+            if n > capacity - read {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "storage returned an invalid read length"));
+            }
+            read += n;
         }
+        buf.truncate(read);
+
         let decoded = decode_records(&buf);
         if decoded.stop != StopReason::End {
             self.storage.truncate(decoded.stop_offset as u64)?;
             self.durable_offset = decoded.stop_offset as u64;
+        } else if read as u64 != len {
+            self.storage.truncate(read as u64)?;
+            self.durable_offset = read as u64;
         } else {
             self.durable_offset = len;
         }
@@ -384,8 +441,8 @@ impl<S: Storage> WalEngine<S> {
         self.storage.truncate(0)?;
         if !new_data.is_empty() {
             self.storage.write_at(0, &new_data)?;
-            self.storage.sync_data()?;
         }
+        self.storage.sync_data()?;
         self.durable_offset = new_data.len() as u64;
         self.records = n;
         self.pending.clear();
