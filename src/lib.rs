@@ -293,6 +293,9 @@ impl Storage for FaultyStorage {
             .checked_add(buf.len())
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "write range overflow"))?;
         if end > self.data.len() {
+            self.data
+                .try_reserve(end - self.data.len())
+                .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
             self.data.resize(end, 0);
         }
         self.data[start..end].copy_from_slice(&buf);
@@ -322,7 +325,14 @@ impl Storage for FaultyStorage {
         let len = usize::try_from(len).map_err(|_| {
             io::Error::new(io::ErrorKind::InvalidInput, "length exceeds address space")
         })?;
-        self.data.truncate(len);
+        if len < self.data.len() {
+            self.data.truncate(len);
+        } else if len > self.data.len() {
+            self.data
+                .try_reserve(len - self.data.len())
+                .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
+            self.data.resize(len, 0);
+        }
         Ok(())
     }
 }
@@ -426,12 +436,19 @@ impl<S: Storage> WalEngine<S> {
         let unaligned = self.pending.len() % PAGE_SIZE;
         if unaligned != 0 {
             let pad = PAGE_SIZE - unaligned;
+            self.pending
+                .try_reserve(pad)
+                .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
             self.pending.resize(self.pending.len() + pad, 0);
         }
+        let written = u64::try_from(self.pending.len())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "WAL write too large"))?;
+        let next_offset = self.durable_offset.checked_add(written)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "WAL offset overflow"))?;
         let offset = self.durable_offset;
         self.storage.write_at(offset, &self.pending)?;
         self.storage.sync_data()?;
-        self.durable_offset += self.pending.len() as u64;
+        self.durable_offset = next_offset;
         self.pending.clear();
         Ok(())
     }
@@ -462,15 +479,27 @@ impl<S: Storage> WalEngine<S> {
         buf.truncate(read);
 
         let decoded = decode_records(&buf);
-        if decoded.stop != StopReason::End {
-            self.storage.truncate(decoded.stop_offset as u64)?;
-            self.durable_offset = decoded.stop_offset as u64;
-        } else if read as u64 != len {
-            self.storage.truncate(read as u64)?;
-            self.durable_offset = read as u64;
+        let valid_end = if decoded.stop == StopReason::End {
+            read
         } else {
-            self.durable_offset = len;
+            decoded.stop_offset
+        };
+        let aligned_end = if valid_end == 0 {
+            0
+        } else {
+            valid_end
+                .checked_add(PAGE_SIZE - 1)
+                .map(|value| value / PAGE_SIZE * PAGE_SIZE)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "WAL page offset overflow"))?
+        };
+        if valid_end as u64 != len || aligned_end as u64 != len {
+            self.storage.truncate(valid_end as u64)?;
+            if aligned_end > valid_end {
+                self.storage.truncate(aligned_end as u64)?;
+            }
+            self.storage.sync_data()?;
         }
+        self.durable_offset = aligned_end as u64;
         self.records = decoded.records.len() as u64;
         self.pending.clear();
         Ok(decoded.records)
@@ -484,7 +513,10 @@ impl<S: Storage> WalEngine<S> {
         }
         let mut new_data = Vec::new();
         for r in records.iter().take(keep) {
-            new_data.extend_from_slice(&encode_record(&r.key, &r.value));
+            let encoded = encode_record(&r.key, &r.value)?;
+            new_data.try_reserve(encoded.len())
+                .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
+            new_data.extend_from_slice(&encoded);
         }
         let unaligned = new_data.len() % PAGE_SIZE;
         if unaligned != 0 {
