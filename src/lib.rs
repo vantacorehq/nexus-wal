@@ -166,6 +166,9 @@ pub trait Storage: Send {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize>;
     fn sync_data(&mut self) -> io::Result<()>;
     fn len(&self) -> io::Result<u64>;
+    fn is_empty(&self) -> io::Result<bool> {
+        Ok(self.len()? == 0)
+    }
     fn truncate(&mut self, len: u64) -> io::Result<()>;
 }
 
@@ -179,6 +182,7 @@ impl FileStorage {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(false)
             .open(path)?;
         Ok(Self { file })
     }
