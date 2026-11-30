@@ -188,7 +188,13 @@ pub fn decode_records(buffer: &[u8]) -> DecodeResult {
         };
         let value_text = match std::str::from_utf8(value_bytes) {
             Ok(value) => value,
-            Err(_) => return DecodeResult { records, stop: StopReason::InvalidUtf8, stop_offset: offset },
+            Err(_) => {
+                return DecodeResult {
+                    records,
+                    stop: StopReason::InvalidUtf8,
+                    stop_offset: offset,
+                }
+            }
         };
         let mut key = String::new();
         if key.try_reserve(key_text.len()).is_err() {
@@ -201,11 +207,19 @@ pub fn decode_records(buffer: &[u8]) -> DecodeResult {
         key.push_str(key_text);
         let mut value = String::new();
         if value.try_reserve(value_text.len()).is_err() {
-            return DecodeResult { records, stop: StopReason::AllocationFailed, stop_offset: offset };
+            return DecodeResult {
+                records,
+                stop: StopReason::AllocationFailed,
+                stop_offset: offset,
+            };
         }
         value.push_str(value_text);
         if records.try_reserve(1).is_err() {
-            return DecodeResult { records, stop: StopReason::AllocationFailed, stop_offset: offset };
+            return DecodeResult {
+                records,
+                stop: StopReason::AllocationFailed,
+                stop_offset: offset,
+            };
         }
         records.push(Record { key, value });
         offset = record_end;
