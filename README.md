@@ -25,11 +25,15 @@ NEXUS-WAL is a small pure-Rust append-only log with:
 | Property              | Guarantee                                                                 |
 |-----------------------|---------------------------------------------------------------------------|
 | Durability            | Successful `append` / `flush` calls `Storage::sync_data`; actual persistence depends on the storage implementation and filesystem |
-| Recovery              | CRC mismatch or truncated tail → record is discarded, earlier records OK |
+| Recovery              | CRC mismatch, truncated tail, or invalid UTF-8 → damaged tail is discarded; earlier valid records are retained |
 | Panic-freedom         | `decode_records` never panics on arbitrary bytes                         |
 | Writer model          | Mutating methods require `&mut self`, so a handle has one active writer at a time |
 | Dependencies          | Zero runtime crates                                                      |
 | Worst-case append     | O(1) amortized (group commit + page pad)                                 |
+
+## Version 2.0 migration
+
+Version 2.0 is a breaking API release: `encode_record` and `append_buffered` now return `io::Result`, so callers must handle encoding and allocation failures. Recovery rejects invalid UTF-8 instead of silently replacing bytes, flushes pending records before scanning, and restores page alignment before accepting new appends.
 
 ## Quick start
 
