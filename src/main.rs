@@ -20,9 +20,9 @@ fn main() -> io::Result<()> {
 
     println!("\n--- Simulating System Crash and Restart ---\n");
     let mut wal_recovered = WalEngine::open(log_path)?;
-    let decoded = wal_recovered.recover()?;
-    println!("[NEXUS-WAL] Recovered {} records (stop={:?})", decoded.records.len(), decoded.stop);
-    for rec in &decoded.records {
+    let recovered = wal_recovered.recover_records()?;
+    println!("[NEXUS-WAL] Recovered {} records", recovered.len());
+    for rec in &recovered {
         println!("  -> [{}] = {}", rec.key, rec.value);
     }
 
