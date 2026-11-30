@@ -36,7 +36,7 @@ NEXUS-WAL is a small pure-Rust append-only log with:
 ```rust
 use nexus_wal::WalEngine;
 
-let mut wal = WalEngine::open("data.wal")?;
+let mut wal = WalEngine::open("data.wal")?; // recovers and truncates a torn tail first
 wal.append("user:42", r#"{"balance":100}"#)?;
 wal.append_batch(&[
     ("evt:1", "created"),
@@ -54,14 +54,15 @@ use nexus_wal::{WalEngine, FaultyStorage, FaultConfig};
 let cfg = FaultConfig {
     tear_after_writes: Some(5),   // tear the 6th write mid-frame
     bit_flip_prob: 0.01,          // occasional bit-flips
-    drop_sync: false,
+    drop_sync: false,             // true simulates a lost durability barrier
 };
 let storage = FaultyStorage::new(cfg);
 let mut wal = WalEngine::with_storage(storage)?;
 
 // … write some records …
-// After a simulated crash, recover_records() must still return only
-// the records that were fully written and checksummed.
+// FaultyStorage keeps volatile and durable images separately. After a
+// simulated crash, only data covered by sync_data() remains. A torn tail is
+// discarded during WalEngine::with_storage() recovery.
 ```
 
 ## Group commit & page alignment
@@ -81,6 +82,17 @@ cargo fuzz run decode
 ```
 
 The fuzzer feeds completely random bytes into `decode_records`. The function is required to never panic.
+
+On open, the engine scans the existing file, retains valid records, and truncates
+the first incomplete or checksum-invalid tail before accepting new appends.
+The recovery reader handles short reads rather than assuming one read fills the
+entire WAL buffer.
+
+`FaultyStorage::drop_sync` deliberately violates the storage durability
+contract: `sync_data` reports success without advancing its durable image.
+Calling `simulate_crash` then discards those volatile writes. This is a fault
+model for testing how a storage layer that lies about persistence can break
+application-level durability; it is not normal `FileStorage` behavior.
 
 ## Build & test
 
