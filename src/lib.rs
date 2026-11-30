@@ -248,7 +248,7 @@ impl FaultyStorage {
 
 impl Storage for FaultyStorage {
     fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
-        self.write_count += 1;
+        self.write_count = self.write_count.saturating_add(1);
         let mut buf = data.to_vec();
         if self.cfg.bit_flip_prob > 0.0 && !buf.is_empty() {
             let seed = self.write_count.wrapping_mul(0x9E37_79B9);
@@ -294,7 +294,8 @@ impl Storage for FaultyStorage {
         Ok(self.data.len() as u64)
     }
     fn truncate(&mut self, len: u64) -> io::Result<()> {
-        self.data.truncate(len as usize);
+        let len = usize::try_from(len).unwrap_or(usize::MAX);
+        self.data.truncate(len);
         Ok(())
     }
 }
@@ -513,4 +514,57 @@ mod tests {
         let recs = wal.recover_records().unwrap();
         assert_eq!(recs.len(), 2);
     }
+
+    #[test]
+    fn synced_records_survive_simulated_crash() {
+        let storage = FaultyStorage::new(FaultConfig::default());
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        wal.append("durable", "value").unwrap();
+
+        let mut storage = wal.into_storage();
+        storage.simulate_crash();
+
+        let mut reopened = WalEngine::with_storage(storage).unwrap();
+        assert_eq!(reopened.len(), 1);
+        let records = reopened.recover_records().unwrap();
+        assert_eq!(records, vec![Record {
+            key: "durable".to_owned(),
+            value: "value".to_owned(),
+        }]);
+    }
+
+    #[test]
+    fn dropped_sync_is_lost_after_simulated_crash() {
+        let storage = FaultyStorage::new(FaultConfig {
+            drop_sync: true,
+            ..FaultConfig::default()
+        });
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        wal.append("volatile", "value").unwrap();
+
+        let mut storage = wal.into_storage();
+        storage.simulate_crash();
+
+        let reopened = WalEngine::with_storage(storage).unwrap();
+        assert!(reopened.is_empty());
+        assert_eq!(reopened.durable_len(), 0);
+    }
+
+    #[test]
+    fn reopen_truncates_a_torn_tail_before_exposing_records() {
+        let storage = FaultyStorage::new(FaultConfig {
+            tear_after_writes: Some(0),
+            ..FaultConfig::default()
+        });
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        wal.append("torn", "record").unwrap();
+
+        let mut storage = wal.into_storage();
+        storage.simulate_crash();
+
+        let reopened = WalEngine::with_storage(storage).unwrap();
+        assert!(reopened.is_empty());
+        assert_eq!(reopened.durable_len(), 0);
+    }
+
 }
