@@ -3,7 +3,9 @@
 //! High-performance, zero-dependency Write-Ahead Log (WAL) engine in pure Rust.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Seek, SeekFrom, Write};
+#[cfg(not(any(unix, windows)))]
+use std::io::Read;
 use std::path::Path;
 
 pub fn crc32(data: &[u8]) -> u32 {
@@ -559,7 +561,8 @@ mod tests {
             ..FaultConfig::default()
         });
         let mut wal = WalEngine::with_storage(storage).unwrap();
-        wal.append("torn", "record").unwrap();
+        let large_value = "x".repeat(3_000);
+        wal.append("torn", &large_value).unwrap();
 
         let mut storage = wal.into_storage();
         storage.simulate_crash();
