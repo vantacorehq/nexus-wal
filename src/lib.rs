@@ -578,6 +578,19 @@ mod tests {
     }
 
     #[test]
+    fn invalid_utf8_with_valid_crc_is_rejected() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.push(0xff);
+        let checksum = crc32(&bytes);
+        bytes.extend_from_slice(&checksum.to_le_bytes());
+        let decoded = decode_records(&bytes);
+        assert_eq!(decoded.stop, StopReason::InvalidUtf8);
+        assert_eq!(decoded.stop_offset, 0);
+    }
+
+    #[test]
     fn engine_roundtrip() {
         let storage = FaultyStorage::new(FaultConfig::default());
         let mut wal = WalEngine::with_storage(storage).unwrap();
@@ -618,6 +631,47 @@ mod tests {
                 value: "value".to_owned(),
             }]
         );
+    }
+
+    #[test]
+    fn recovery_realigns_a_legacy_unpadded_tail_before_appending() {
+        let mut storage = FaultyStorage::new(FaultConfig::default());
+        let first = encode_record("before", "value").unwrap();
+        storage.write_at(0, &first).unwrap();
+        storage.sync_data().unwrap();
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        assert_eq!(wal.durable_len(), PAGE_SIZE as u64);
+        wal.append("after", "value").unwrap();
+        let storage = wal.into_storage();
+        let mut reopened = WalEngine::with_storage(storage).unwrap();
+        let records = reopened.recover_records().unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].key, "before");
+        assert_eq!(records[1].key, "after");
+    }
+
+    #[test]
+    fn recovery_realigns_after_a_torn_page_before_next_append() {
+        let storage = FaultyStorage::new(FaultConfig {
+            tear_after_writes: Some(1),
+            ..FaultConfig::default()
+        });
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        wal.append("first", "ok").unwrap();
+        wal.append("torn", &"x".repeat(3_000)).unwrap();
+        let mut storage = wal.into_storage();
+        storage.simulate_crash();
+        storage.cfg.tear_after_writes = None;
+        let mut recovered = WalEngine::with_storage(storage).unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered.durable_len() % PAGE_SIZE as u64, 0);
+        recovered.append("after", "ok").unwrap();
+        let storage = recovered.into_storage();
+        let reopened = WalEngine::with_storage(storage).unwrap();
+        let records = reopened.recover_records().unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].key, "first");
+        assert_eq!(records[1].key, "after");
     }
 
     #[test]
