@@ -648,6 +648,29 @@ mod tests {
     }
 
     #[test]
+    fn recovery_flushes_pending_records_before_scanning() {
+        let storage = FaultyStorage::new(FaultConfig::default());
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        wal.append_buffered("buffered", "value").unwrap();
+        assert_eq!(wal.durable_len(), 0);
+        let records = wal.recover_records().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].key, "buffered");
+        assert_eq!(wal.durable_len() % PAGE_SIZE as u64, 0);
+    }
+
+    #[test]
+    fn truncate_to_keeps_exact_record_prefix() {
+        let storage = FaultyStorage::new(FaultConfig::default());
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        wal.append_batch(&[("a", "1"), ("b", "2"), ("c", "3")]).unwrap();
+        wal.truncate_to(2).unwrap();
+        let records = wal.recover_records().unwrap();
+        assert_eq!(records.iter().map(|record| record.key.as_str()).collect::<Vec<_>>(), vec!["a", "b"]);
+        assert_eq!(wal.len(), 2);
+    }
+
+    #[test]
     fn group_commit_alignment() {
         let storage = FaultyStorage::new(FaultConfig::default());
         let mut wal = WalEngine::with_storage(storage).unwrap();
