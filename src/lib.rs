@@ -1,6 +1,6 @@
 //! # nexus-wal
 //!
-//! High-performance, zero-dependency Write-Ahead Log (WAL) engine in pure Rust.
+//! Zero-dependency, page-aligned Write-Ahead Log (WAL) prototype in pure Rust.
 
 use std::fs::{File, OpenOptions};
 #[cfg(not(any(unix, windows)))]
