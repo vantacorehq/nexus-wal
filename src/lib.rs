@@ -441,6 +441,7 @@ impl<S: Storage> WalEngine<S> {
             pending: Vec::new(),
             records: 0,
             durable_offset: 0,
+            poisoned: false,
         };
         engine.recover_records()?;
         Ok(engine)
