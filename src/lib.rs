@@ -479,6 +479,7 @@ impl<S: Storage> WalEngine<S> {
 
     /// Append to the in-memory group buffer. This record is not durable until `flush` succeeds.
     pub fn append_buffered(&mut self, key: &str, value: &str) -> io::Result<()> {
+        self.ensure_healthy()?;
         let rec = encode_record(key, value)?;
         let next_records = self
             .records
@@ -498,6 +499,7 @@ impl<S: Storage> WalEngine<S> {
     }
 
     pub fn append_batch(&mut self, entries: &[(&str, &str)]) -> io::Result<()> {
+        self.ensure_healthy()?;
         let mut batch = Vec::new();
         let mut count = 0u64;
         for &(key, value) in entries {
@@ -523,6 +525,7 @@ impl<S: Storage> WalEngine<S> {
     }
 
     pub fn flush(&mut self) -> io::Result<()> {
+        self.ensure_healthy()?;
         if self.pending.is_empty() {
             return Ok(());
         }
@@ -541,8 +544,14 @@ impl<S: Storage> WalEngine<S> {
             .checked_add(written)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "WAL offset overflow"))?;
         let offset = self.durable_offset;
-        self.storage.write_at(offset, &self.pending)?;
-        self.storage.sync_data()?;
+        if let Err(error) = self.storage.write_at(offset, &self.pending) {
+            self.poisoned = true;
+            return Err(error);
+        }
+        if let Err(error) = self.storage.sync_data() {
+            self.poisoned = true;
+            return Err(error);
+        }
         self.durable_offset = next_offset;
         self.pending.clear();
         Ok(())
@@ -615,6 +624,7 @@ impl<S: Storage> WalEngine<S> {
     /// Keep only the first `n` records. Rewrites the file in place; a storage failure
     /// during this operation can leave a partial replacement and requires recovery.
     pub fn truncate_to(&mut self, n: u64) -> io::Result<()> {
+        self.ensure_healthy()?;
         let records = self.recover_records()?;
         let keep = usize::try_from(n).unwrap_or(usize::MAX);
         if keep >= records.len() {
