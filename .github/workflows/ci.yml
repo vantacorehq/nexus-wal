@@ -27,6 +27,8 @@ jobs:
         run: cargo test --all-targets
       - name: Test optimized release profile
         run: cargo test --release --all-targets
+      - name: Test documentation examples
+        run: cargo test --doc
 
   msrv:
     runs-on: ubuntu-latest
