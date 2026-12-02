@@ -17,7 +17,7 @@ NEXUS-WAL is a small pure-Rust append-only log with:
 * length-prefixed records + CRC32
 * recovery that discards a truncated or corrupted tail
 * **group commit** (many records → one `sync_data`)
-* **4 KiB page alignment** for NVMe-friendly throughput
+* **4 KiB logical page alignment** for predictable recovery boundaries (the file backend uses buffered I/O, not `O_DIRECT` or hardware DMA alignment)
 * abstract `Storage` trait + deterministic **fault injection**
 
 ## Guarantees
@@ -28,8 +28,9 @@ NEXUS-WAL is a small pure-Rust append-only log with:
 | Recovery              | CRC mismatch, truncated tail, or invalid UTF-8 → damaged tail is discarded; earlier valid records are retained |
 | Panic-freedom         | `decode_records` never panics on arbitrary bytes                         |
 | Writer model          | Mutating methods require `&mut self`, so a handle has one active writer at a time |
+| Failed storage I/O      | The handle becomes poisoned; writes are rejected until `recover_records` reconciles storage |
 | Dependencies          | Zero runtime crates                                                      |
-| Worst-case append     | O(1) amortized (group commit + page pad)                                 |
+| Append cost           | O(1) amortized buffering; `flush` writes and syncs the pending page-aligned group |
 
 ## Version 2.0 migration
 
@@ -88,6 +89,7 @@ cargo fuzz run decode
 The fuzzer feeds arbitrary bytes into `decode_records`. The decoder checks bounds, checksums, and UTF-8 before returning records; malformed tails are reported with a stop reason.
 
 On open, the engine scans the existing file, retains valid records, truncates the first incomplete, checksum-invalid, or invalid-UTF-8 record, then restores the next write offset to a 4 KiB boundary before accepting new appends. The current recovery path reads the WAL into memory, so this implementation is intended as a compact engine component rather than an unbounded multi-terabyte log service.
+After a write, sync, or in-place truncation error, the handle enters a poisoned state. `is_poisoned()` exposes it; call `recover_records()` before attempting another write. Recovery treats the storage image as authoritative, discards any uncertain in-memory pending buffer, repairs the tail, and retries the durability barrier. Use one writer process per WAL file: the file backend does not provide cross-process locking.
 The recovery reader handles short reads rather than assuming one read fills the
 entire WAL buffer.
 
