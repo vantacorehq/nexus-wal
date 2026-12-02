@@ -453,6 +453,7 @@ impl<S: Storage> WalEngine<S> {
         self.storage
     }
 
+    /// Number of known records. Treat this value as stale while `is_poisoned()` is true.
     pub fn len(&self) -> u64 {
         self.records
     }
@@ -558,7 +559,8 @@ impl<S: Storage> WalEngine<S> {
         Ok(())
     }
 
-    /// Flush pending records, then recover the durable log and repair a torn tail.
+    /// Flush pending records when healthy, then recover the storage image and repair a torn tail.
+    /// After an I/O failure, uncertain pending bytes are discarded and storage is authoritative.
     pub fn recover_records(&mut self) -> io::Result<Vec<Record>> {
         if self.poisoned {
             // Pending bytes may already have been partially written. The storage image
@@ -658,8 +660,8 @@ impl<S: Storage> WalEngine<S> {
             }
         }
     }
-    /// Keep only the first `n` records. Rewrites the file in place; a storage failure
-    /// during this operation can leave a partial replacement and requires recovery.
+    /// Keep only the first `n` records. Rewrites the file in place. If storage I/O fails,
+    /// the handle is poisoned and `recover_records` must succeed before further writes.
     pub fn truncate_to(&mut self, n: u64) -> io::Result<()> {
         self.ensure_healthy()?;
         let records = self.recover_records()?;
