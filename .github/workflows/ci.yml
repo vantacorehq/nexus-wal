@@ -27,3 +27,11 @@ jobs:
         run: cargo test --all-targets
       - name: Test optimized release profile
         run: cargo test --release --all-targets
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.74.0
+      - name: Check declared minimum Rust version
+        run: cargo check --all-targets
