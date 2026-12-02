@@ -559,68 +559,97 @@ impl<S: Storage> WalEngine<S> {
 
     /// Flush pending records, then recover the durable log and repair a torn tail.
     pub fn recover_records(&mut self) -> io::Result<Vec<Record>> {
-        if !self.pending.is_empty() {
+        if self.poisoned {
+            // Pending bytes may already have been partially written. The storage image
+            // is authoritative after an I/O failure; never replay the pending buffer.
+            self.pending.clear();
+        } else if !self.pending.is_empty() {
             self.flush()?;
         }
-        let len = self.storage.len()?;
-        let capacity = usize::try_from(len)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "WAL exceeds address space"))?;
-        let mut buf = Vec::new();
-        buf.try_reserve_exact(capacity)
-            .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
-        buf.resize(capacity, 0);
+        let force_sync = self.poisoned;
+        let recovered = (|| {
+            let len = self.storage.len()?;
+            let capacity = usize::try_from(len).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "WAL exceeds address space")
+            })?;
+            let mut buf = Vec::new();
+            buf.try_reserve_exact(capacity)
+                .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
+            buf.resize(capacity, 0);
 
-        let mut read = 0usize;
-        while read < capacity {
-            let n = self.storage.read_at(read as u64, &mut buf[read..])?;
-            if n == 0 {
-                break;
+            let mut read = 0usize;
+            while read < capacity {
+                let offset = u64::try_from(read).map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidData, "WAL read offset overflow")
+                })?;
+                let n = self.storage.read_at(offset, &mut buf[read..])?;
+                if n == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "storage ended before its reported WAL length",
+                    ));
+                }
+                if n > capacity - read {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "storage returned an invalid read length",
+                    ));
+                }
+                read += n;
             }
-            if n > capacity - read {
+            buf.truncate(read);
+
+            let decoded = decode_records(&buf);
+            if decoded.stop == StopReason::AllocationFailed {
                 return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "storage returned an invalid read length",
+                    io::ErrorKind::OutOfMemory,
+                    "unable to allocate WAL recovery records",
                 ));
             }
-            read += n;
-        }
-        buf.truncate(read);
-
-        let decoded = decode_records(&buf);
-        if decoded.stop == StopReason::AllocationFailed {
-            return Err(io::Error::new(
-                io::ErrorKind::OutOfMemory,
-                "unable to allocate WAL recovery records",
-            ));
-        }
-        let valid_end = if decoded.stop == StopReason::End {
-            read
-        } else {
-            decoded.stop_offset
-        };
-        let aligned_end = if valid_end == 0 {
-            0
-        } else {
-            valid_end
-                .checked_add(PAGE_SIZE - 1)
-                .map(|value| value / PAGE_SIZE * PAGE_SIZE)
-                .ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidData, "WAL page offset overflow")
-                })?
-        };
-        if valid_end as u64 != len || aligned_end as u64 != len {
-            self.storage.truncate(valid_end as u64)?;
-            if aligned_end > valid_end {
-                self.storage.truncate(aligned_end as u64)?;
+            let valid_end = if decoded.stop == StopReason::End {
+                read
+            } else {
+                decoded.stop_offset
+            };
+            let aligned_end = if valid_end == 0 {
+                0
+            } else {
+                valid_end
+                    .checked_add(PAGE_SIZE - 1)
+                    .map(|value| value / PAGE_SIZE * PAGE_SIZE)
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidData, "WAL page offset overflow")
+                    })?
+            };
+            let needs_repair = valid_end as u64 != len || aligned_end as u64 != len;
+            if needs_repair {
+                self.storage.truncate(valid_end as u64)?;
+                if aligned_end > valid_end {
+                    self.storage.truncate(aligned_end as u64)?;
+                }
             }
-            self.storage.sync_data()?;
-        }
-        self.durable_offset = aligned_end as u64;
-        self.records = decoded.records.len() as u64;
-        self.pending.clear();
-        Ok(decoded.records)
-    }
+            if needs_repair || force_sync {
+                self.storage.sync_data()?;
+            }
+            Ok((decoded.records, aligned_end as u64))
+        })();
 
+        match recovered {
+            Ok((records, durable_offset)) => {
+                self.durable_offset = durable_offset;
+                self.records = u64::try_from(records.len()).map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidData, "WAL record count overflow")
+                })?;
+                self.pending.clear();
+                self.poisoned = false;
+                Ok(records)
+            }
+            Err(error) => {
+                self.poisoned = true;
+                Err(error)
+            }
+        }
+    }
     /// Keep only the first `n` records. Rewrites the file in place; a storage failure
     /// during this operation can leave a partial replacement and requires recovery.
     pub fn truncate_to(&mut self, n: u64) -> io::Result<()> {
