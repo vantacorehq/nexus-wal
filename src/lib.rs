@@ -611,10 +611,30 @@ impl<S: Storage> WalEngine<S> {
                     "unable to allocate WAL recovery records",
                 ));
             }
-            let valid_end = if decoded.stop == StopReason::End {
-                read
-            } else {
-                decoded.stop_offset
+            let valid_end = match decoded.stop {
+                StopReason::End => read,
+                StopReason::Truncated => decoded.stop_offset,
+                StopReason::CrcMismatch => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("WAL checksum mismatch at offset {}", decoded.stop_offset),
+                    ));
+                }
+                StopReason::InvalidUtf8 => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "WAL record contains invalid UTF-8 at offset {}",
+                            decoded.stop_offset
+                        ),
+                    ));
+                }
+                StopReason::AllocationFailed => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::OutOfMemory,
+                        "unable to allocate WAL recovery records",
+                    ));
+                }
             };
             let aligned_end = if valid_end == 0 {
                 0
@@ -945,6 +965,37 @@ mod tests {
         let reopened = WalEngine::with_storage(storage).unwrap();
         assert!(reopened.is_empty());
         assert_eq!(reopened.durable_len(), 0);
+    }
+
+    #[test]
+    fn recovery_rejects_crc_corruption_without_truncating() {
+        let storage = FaultyStorage::new(FaultConfig::default());
+        let mut engine = WalEngine::with_storage(storage).unwrap();
+        engine.append("key", "value").unwrap();
+        let original_len = engine.storage.data.len();
+        engine.storage.data[8] ^= 1;
+
+        let error = engine.recover_records().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(engine.is_poisoned());
+        assert_eq!(engine.storage.data.len(), original_len);
+    }
+
+    #[test]
+    fn recovery_rejects_invalid_utf8_without_truncating() {
+        let storage = FaultyStorage::new(FaultConfig::default());
+        let mut engine = WalEngine::with_storage(storage).unwrap();
+        engine.append("k", "v").unwrap();
+        let original_len = engine.storage.data.len();
+
+        engine.storage.data[8] = 0xff;
+        let checksum = crc32(&engine.storage.data[..10]);
+        engine.storage.data[10..14].copy_from_slice(&checksum.to_le_bytes());
+
+        let error = engine.recover_records().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(engine.is_poisoned());
+        assert_eq!(engine.storage.data.len(), original_len);
     }
 
     #[test]
