@@ -706,6 +706,39 @@ impl<S: Storage> WalEngine<S> {
 mod tests {
     use super::*;
 
+    struct FailingStorage {
+        inner: FaultyStorage,
+        fail_next_write: bool,
+        fail_next_sync: bool,
+    }
+
+    impl Storage for FailingStorage {
+        fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
+            if self.fail_next_write {
+                self.fail_next_write = false;
+                let partial = &data[..data.len() / 2];
+                self.inner.write_at(offset, partial)?;
+                return Err(io::Error::other("injected partial write"));
+            }
+            self.inner.write_at(offset, data)
+        }
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+            self.inner.read_at(offset, buf)
+        }
+        fn sync_data(&mut self) -> io::Result<()> {
+            if self.fail_next_sync {
+                self.fail_next_sync = false;
+                return Err(io::Error::other("injected sync failure"));
+            }
+            self.inner.sync_data()
+        }
+        fn len(&self) -> io::Result<u64> {
+            self.inner.len()
+        }
+        fn truncate(&mut self, len: u64) -> io::Result<()> {
+            self.inner.truncate(len)
+        }
+    }
     #[test]
     fn crc32_matches_standard_check_vector() {
         assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
@@ -925,5 +958,62 @@ mod tests {
         let reopened = WalEngine::with_storage(storage).unwrap();
         assert!(reopened.is_empty());
         assert_eq!(reopened.durable_len(), 0);
+    }    #[test]
+    fn partial_write_poison_requires_recovery_before_new_appends() {
+        let storage = FailingStorage {
+            inner: FaultyStorage::new(FaultConfig::default()),
+            fail_next_write: false,
+            fail_next_sync: false,
+        };
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        wal.append("durable", "first").unwrap();
+        wal.storage.fail_next_write = true;
+        assert!(wal.append("torn", &"x".repeat(3_000)).is_err());
+        assert!(wal.is_poisoned());
+        assert!(wal.append("blocked", "until recovery").is_err());
+
+        let records = wal.recover_records().unwrap();
+        assert!(!wal.is_poisoned());
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].key, "durable");
+        wal.append("after", "recovery").unwrap();
+        assert_eq!(wal.recover_records().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn sync_failure_is_retried_by_recovery_before_writes_resume() {
+        let storage = FailingStorage {
+            inner: FaultyStorage::new(FaultConfig::default()),
+            fail_next_write: false,
+            fail_next_sync: false,
+        };
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        wal.storage.fail_next_sync = true;
+        assert!(wal.append("record", "value").is_err());
+        assert!(wal.is_poisoned());
+        let records = wal.recover_records().unwrap();
+        assert_eq!(records.len(), 1);
+        assert!(!wal.is_poisoned());
+        wal.append("next", "value").unwrap();
+        assert_eq!(wal.len(), 2);
+    }
+
+    #[test]
+    fn truncate_failure_poison_is_cleared_only_after_recovery() {
+        let storage = FailingStorage {
+            inner: FaultyStorage::new(FaultConfig::default()),
+            fail_next_write: false,
+            fail_next_sync: false,
+        };
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        wal.append_batch(&[("a", "1"), ("b", "2"), ("c", "3")]).unwrap();
+        wal.storage.fail_next_write = true;
+        assert!(wal.truncate_to(1).is_err());
+        assert!(wal.is_poisoned());
+        assert!(wal.append("blocked", "no").is_err());
+        let records = wal.recover_records().unwrap();
+        assert!(!wal.is_poisoned());
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].key, "a");
     }
 }
