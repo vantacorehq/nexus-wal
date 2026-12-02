@@ -683,6 +683,8 @@ impl<S: Storage> WalEngine<S> {
                 .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
             new_data.resize(new_data.len() + pad, 0);
         }
+        let new_durable_offset = u64::try_from(new_data.len())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "WAL length overflow"))?;
         let replacement = (|| {
             self.storage.truncate(0)?;
             if !new_data.is_empty() {
@@ -694,8 +696,7 @@ impl<S: Storage> WalEngine<S> {
             self.poisoned = true;
             return Err(error);
         }
-        self.durable_offset = u64::try_from(new_data.len())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "WAL length overflow"))?;
+        self.durable_offset = new_durable_offset;
         self.records = n;
         self.pending.clear();
         Ok(())
