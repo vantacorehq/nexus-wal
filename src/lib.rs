@@ -622,25 +622,32 @@ impl<S: Storage> WalEngine<S> {
                         io::Error::new(io::ErrorKind::InvalidData, "WAL page offset overflow")
                     })?
             };
-            let needs_repair = valid_end as u64 != len || aligned_end as u64 != len;
+            let valid_offset = u64::try_from(valid_end).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "WAL valid offset overflow")
+            })?;
+            let aligned_offset = u64::try_from(aligned_end).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "WAL aligned offset overflow")
+            })?;
+            let needs_repair = valid_offset != len || aligned_offset != len;
             if needs_repair {
-                self.storage.truncate(valid_end as u64)?;
-                if aligned_end > valid_end {
-                    self.storage.truncate(aligned_end as u64)?;
+                self.storage.truncate(valid_offset)?;
+                if aligned_offset > valid_offset {
+                    self.storage.truncate(aligned_offset)?;
                 }
             }
             if needs_repair || force_sync {
                 self.storage.sync_data()?;
             }
-            Ok((decoded.records, aligned_end as u64))
+            let record_count = u64::try_from(decoded.records.len()).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "WAL record count overflow")
+            })?;
+            Ok((decoded.records, aligned_offset, record_count))
         })();
 
         match recovered {
-            Ok((records, durable_offset)) => {
+            Ok((records, durable_offset, record_count)) => {
                 self.durable_offset = durable_offset;
-                self.records = u64::try_from(records.len()).map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidData, "WAL record count overflow")
-                })?;
+                self.records = record_count;
                 self.pending.clear();
                 self.poisoned = false;
                 Ok(records)
