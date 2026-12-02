@@ -963,7 +963,9 @@ mod tests {
         let reopened = WalEngine::with_storage(storage).unwrap();
         assert!(reopened.is_empty());
         assert_eq!(reopened.durable_len(), 0);
-    }    #[test]
+    }
+
+    #[test]
     fn partial_write_poison_requires_recovery_before_new_appends() {
         let storage = FailingStorage {
             inner: FaultyStorage::new(FaultConfig::default()),
@@ -1011,7 +1013,8 @@ mod tests {
             fail_next_sync: false,
         };
         let mut wal = WalEngine::with_storage(storage).unwrap();
-        wal.append_batch(&[("a", "1"), ("b", "2"), ("c", "3")]).unwrap();
+        wal.append_batch(&[("a", "1"), ("b", "2"), ("c", "3")])
+            .unwrap();
         wal.storage.fail_next_write = true;
         assert!(wal.truncate_to(1).is_err());
         assert!(wal.is_poisoned());
