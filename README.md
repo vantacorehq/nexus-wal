@@ -15,7 +15,7 @@ Every robust database, distributed system and message broker relies on a Write-A
 NEXUS-WAL is a small pure-Rust append-only log with:
 
 * length-prefixed records + CRC32
-* recovery that discards a truncated or corrupted tail
+* recovery that truncates incomplete tails and rejects complete corrupt records
 * **group commit** (many records → one `sync_data`)
 * **4 KiB logical page alignment** for predictable recovery boundaries (the file backend uses buffered I/O, not `O_DIRECT` or hardware DMA alignment)
 * abstract `Storage` trait + deterministic **fault injection**
@@ -25,7 +25,7 @@ NEXUS-WAL is a small pure-Rust append-only log with:
 | Property              | Guarantee                                                                 |
 |-----------------------|---------------------------------------------------------------------------|
 | Durability            | Successful `append` / `flush` calls `Storage::sync_data`; actual persistence depends on the storage implementation and filesystem |
-| Recovery              | CRC mismatch, truncated tail, or invalid UTF-8 → damaged tail is discarded; earlier valid records are retained |
+| Recovery              | Incomplete tail is truncated; complete CRC or UTF-8 corruption returns InvalidData and is preserved |
 | Panic-freedom         | `decode_records` never panics on arbitrary bytes                         |
 | Writer model          | Mutating methods require `&mut self`, so a handle has one active writer at a time |
 | Failed storage I/O      | The handle becomes poisoned; writes are rejected until `recover_records` reconciles storage |
@@ -41,7 +41,7 @@ Version 2.0 is a breaking API release: `encode_record` and `append_buffered` now
 ```rust
 use nexus_wal::WalEngine;
 
-let mut wal = WalEngine::open("data.wal")?; // recovers and truncates a torn tail first
+let mut wal = WalEngine::open("data.wal")?; // recovers and truncates an incomplete tail first
 wal.append("user:42", r#"{"balance":100}"#)?;
 wal.append_batch(&[
     ("evt:1", "created"),
@@ -66,8 +66,8 @@ let mut wal = WalEngine::with_storage(storage)?;
 
 // … write some records …
 // FaultyStorage keeps volatile and durable images separately. After a
-// simulated crash, only data covered by sync_data() remains. A torn tail is
-// discarded during WalEngine::with_storage() recovery.
+// simulated crash, only data covered by sync_data() remains. An incomplete final frame is
+// truncated during WalEngine::with_storage() recovery.
 ```
 
 ## Group commit & page alignment
@@ -88,8 +88,8 @@ cargo fuzz run decode
 
 The fuzzer feeds arbitrary bytes into `decode_records`. The decoder checks bounds, checksums, and UTF-8 before returning records; malformed tails are reported with a stop reason.
 
-On open, the engine scans the existing file, retains valid records, truncates the first incomplete, checksum-invalid, or invalid-UTF-8 record, then restores the next write offset to a 4 KiB boundary before accepting new appends. The current recovery path reads the WAL into memory, so this implementation is intended as a compact engine component rather than an unbounded multi-terabyte log service.
-After a write, sync, or in-place truncation error, the handle enters a poisoned state. `is_poisoned()` exposes it; call `recover_records()` before attempting another write. Recovery treats the storage image as authoritative, discards any uncertain in-memory pending buffer, repairs the tail, and retries the durability barrier. Use one writer process per WAL file: the file backend does not provide cross-process locking.
+On open, the engine scans the existing file and truncates only an incomplete final record. A complete record with a checksum mismatch or invalid UTF-8 returns InvalidData and is left untouched for diagnosis or repair. The next write offset is restored to a 4 KiB boundary before accepting new appends. The current recovery path reads the WAL into memory, so this implementation is intended as a compact engine component rather than an unbounded multi-terabyte log service.
+After a write, sync, or in-place truncation error, the handle enters a poisoned state. `is_poisoned()` exposes it; call `recover_records()` before attempting another write. Recovery treats the storage image as authoritative, discards any uncertain in-memory pending buffer, truncates only an incomplete final frame, rejects complete corruption without modifying it, and retries the durability barrier. Use one writer process per WAL file: the file backend does not provide cross-process locking.
 The recovery reader handles short reads rather than assuming one read fills the
 entire WAL buffer.
 
