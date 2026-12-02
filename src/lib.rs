@@ -473,7 +473,9 @@ impl<S: Storage> WalEngine<S> {
 
     fn ensure_healthy(&self) -> io::Result<()> {
         if self.poisoned {
-            Err(io::Error::other("WAL requires recovery after a storage error"))
+            Err(io::Error::other(
+                "WAL requires recovery after a storage error",
+            ))
         } else {
             Ok(())
         }
