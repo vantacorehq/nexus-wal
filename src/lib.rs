@@ -416,6 +416,7 @@ pub struct WalEngine<S: Storage = FileStorage> {
     pending: Vec<u8>,
     records: u64,
     durable_offset: u64,
+    poisoned: bool,
 }
 
 impl WalEngine<FileStorage> {
@@ -426,6 +427,7 @@ impl WalEngine<FileStorage> {
             pending: Vec::new(),
             records: 0,
             durable_offset: 0,
+            poisoned: false,
         };
         engine.recover_records()?;
         Ok(engine)
@@ -460,6 +462,19 @@ impl<S: Storage> WalEngine<S> {
 
     pub fn durable_len(&self) -> u64 {
         self.durable_offset
+    }
+
+    /// True after an I/O failure until `recover_records` succeeds.
+    pub fn is_poisoned(&self) -> bool {
+        self.poisoned
+    }
+
+    fn ensure_healthy(&self) -> io::Result<()> {
+        if self.poisoned {
+            Err(io::Error::other("WAL requires recovery after a storage error"))
+        } else {
+            Ok(())
+        }
     }
 
     /// Append to the in-memory group buffer. This record is not durable until `flush` succeeds.
