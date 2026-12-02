@@ -2,8 +2,9 @@
 name = "nexus-wal"
 version = "2.0.0"
 edition = "2021"
+rust-version = "1.74"
 license = "MIT"
-description = "Zero-dependency Write-Ahead Log with checksummed records, page-aligned recovery, group commit, and deterministic fault injection."
+description = "Crash-recoverable zero-dependency Write-Ahead Log with checksummed records, page-aligned group commit, and deterministic fault injection."
 readme = "README.md"
 repository = "https://github.com/vantacorehq/nexus-wal"
 keywords = ["wal", "write-ahead-log", "database", "storage", "durability"]
