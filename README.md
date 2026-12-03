@@ -6,7 +6,7 @@
 
 **ZERO-DEPENDENCY WRITE-AHEAD LOG ENGINE.**
 
-A pure-Rust append-only log prototype with checksummed records, explicit durability barriers, page-aligned writes, and deterministic fault injection.
+A pure-Rust append-only log engine with checksummed records, explicit durability barriers, page-aligned writes, and deterministic fault injection.
 
 ## What is NEXUS-WAL?
 
