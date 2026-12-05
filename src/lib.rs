@@ -872,9 +872,15 @@ mod tests {
         wal.storage.fail_next_write = true;
 
         assert!(wal.truncate_to(1).is_err());
-        assert!(!wal.is_poisoned(), "successful rollback must keep the handle usable");
+        assert!(
+            !wal.is_poisoned(),
+            "successful rollback must keep the handle usable"
+        );
         let records = wal.recover_records().unwrap();
-        assert_eq!(records.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), vec!["a", "b"]);
+        assert_eq!(
+            records.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b"]
+        );
         assert_eq!(wal.len(), 2);
     }
 
