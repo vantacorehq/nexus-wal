@@ -1097,7 +1097,7 @@ mod tests {
     }
 
     #[test]
-    fn truncate_failure_poison_is_cleared_only_after_recovery() {
+    fn truncate_write_failure_rolls_back_without_poisoning() {
         let storage = FailingStorage {
             inner: FaultyStorage::new(FaultConfig::default()),
             fail_next_write: false,
@@ -1108,11 +1108,14 @@ mod tests {
             .unwrap();
         wal.storage.fail_next_write = true;
         assert!(wal.truncate_to(1).is_err());
-        assert!(wal.is_poisoned());
-        assert!(wal.append("blocked", "no").is_err());
-        let records = wal.recover_records().unwrap();
         assert!(!wal.is_poisoned());
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].key, "a");
+        let records = wal.recover_records().unwrap();
+        assert_eq!(records.len(), 3);
+        assert_eq!(
+            records.iter().map(|record| record.key.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b", "c"]
+        );
+        wal.append("d", "4").unwrap();
+        assert_eq!(wal.len(), 4);
     }
 }
