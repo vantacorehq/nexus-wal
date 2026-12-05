@@ -25,6 +25,8 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Run tests
         run: cargo test --all-targets
+      - name: Audit dependencies
+        uses: rustsec/audit-check@v2
       - name: Test optimized release profile
         run: cargo test --release --all-targets
       - name: Test documentation examples
