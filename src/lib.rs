@@ -691,22 +691,27 @@ impl<S: Storage> WalEngine<S> {
         if keep >= records.len() {
             return Ok(());
         }
-        let mut new_data = Vec::new();
-        for r in records.iter().take(keep) {
-            let encoded = encode_record(&r.key, &r.value)?;
-            new_data
-                .try_reserve(encoded.len())
-                .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
-            new_data.extend_from_slice(&encoded);
-        }
-        let unaligned = new_data.len() % PAGE_SIZE;
-        if unaligned != 0 {
-            let pad = PAGE_SIZE - unaligned;
-            new_data
-                .try_reserve(pad)
-                .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
-            new_data.resize(new_data.len() + pad, 0);
-        }
+        let encode_prefix = |items: &[Record]| -> io::Result<Vec<u8>> {
+            let mut data = Vec::new();
+            for record in items {
+                let encoded = encode_record(&record.key, &record.value)?;
+                data.try_reserve(encoded.len())
+                    .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
+                data.extend_from_slice(&encoded);
+            }
+            let unaligned = data.len() % PAGE_SIZE;
+            if unaligned != 0 {
+                let pad = PAGE_SIZE - unaligned;
+                data.try_reserve(pad)
+                    .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
+                data.resize(data.len() + pad, 0);
+            }
+            Ok(data)
+        };
+        // Keep a canonical copy of the current durable image so a failed
+        // in-place rewrite can be rolled back before the handle is poisoned.
+        let old_data = encode_prefix(&records)?;
+        let new_data = encode_prefix(&records[..keep])?;
         let new_durable_offset = u64::try_from(new_data.len())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "WAL length overflow"))?;
         let replacement = (|| {
@@ -717,7 +722,18 @@ impl<S: Storage> WalEngine<S> {
             self.storage.sync_data()
         })();
         if let Err(error) = replacement {
-            self.poisoned = true;
+            // The rewrite may have truncated or partially overwritten storage.
+            // Restore the previous committed image and sync it before allowing
+            // the handle to continue. If restoration itself fails, require
+            // explicit recovery from the uncertain storage state.
+            let rollback = (|| {
+                self.storage.truncate(0)?;
+                if !old_data.is_empty() {
+                    self.storage.write_at(0, &old_data)?;
+                }
+                self.storage.sync_data()
+            })();
+            self.poisoned = rollback.is_err();
             return Err(error);
         }
         self.durable_offset = new_durable_offset;
@@ -842,6 +858,30 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].key, "buffered");
         assert_eq!(wal.durable_len() % PAGE_SIZE as u64, 0);
+    }
+
+    #[test]
+    fn failed_truncate_rewrite_restores_previous_committed_records() {
+        let storage = FailingStorage {
+            inner: FaultyStorage::new(FaultConfig::default()),
+            fail_next_write: false,
+            fail_next_sync: false,
+        };
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        wal.append_batch(&[("a", "1"), ("b", "2")]).unwrap();
+        wal.storage.fail_next_write = true;
+
+        assert!(wal.truncate_to(1).is_err());
+        assert!(
+            !wal.is_poisoned(),
+            "successful rollback must keep the handle usable"
+        );
+        let records = wal.recover_records().unwrap();
+        assert_eq!(
+            records.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b"]
+        );
+        assert_eq!(wal.len(), 2);
     }
 
     #[test]
@@ -1057,7 +1097,7 @@ mod tests {
     }
 
     #[test]
-    fn truncate_failure_poison_is_cleared_only_after_recovery() {
+    fn truncate_write_failure_rolls_back_without_poisoning() {
         let storage = FailingStorage {
             inner: FaultyStorage::new(FaultConfig::default()),
             fail_next_write: false,
@@ -1068,11 +1108,17 @@ mod tests {
             .unwrap();
         wal.storage.fail_next_write = true;
         assert!(wal.truncate_to(1).is_err());
-        assert!(wal.is_poisoned());
-        assert!(wal.append("blocked", "no").is_err());
-        let records = wal.recover_records().unwrap();
         assert!(!wal.is_poisoned());
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].key, "a");
+        let records = wal.recover_records().unwrap();
+        assert_eq!(records.len(), 3);
+        assert_eq!(
+            records
+                .iter()
+                .map(|record| record.key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a", "b", "c"]
+        );
+        wal.append("d", "4").unwrap();
+        assert_eq!(wal.len(), 4);
     }
 }
