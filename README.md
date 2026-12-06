@@ -79,6 +79,10 @@ wal.append_buffered("k2", "v2")?;
 wal.flush()?;   // pads to 4 KiB boundary + single sync_data
 ```
 
+Group commit amortizes the durability barrier; it is **not** a multi-record
+transaction. If a write is torn, recovery preserves complete records at the
+front of the batch and truncates the incomplete tail.
+
 ## Fuzzing the decoder
 
 ```bash
