@@ -272,14 +272,41 @@ pub struct FileStorage {
 
 impl FileStorage {
     pub fn open<P: AsRef<Path>>(path: P) -> io::Result<Self> {
-        let file = OpenOptions::new()
+        let path = path.as_ref();
+        let (file, created) = match OpenOptions::new()
             .read(true)
             .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)?;
+            .create_new(true)
+            .open(path)
+        {
+            Ok(file) => (file, true),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                let file = OpenOptions::new().read(true).write(true).open(path)?;
+                (file, false)
+            }
+            Err(error) => return Err(error),
+        };
+        if created {
+            sync_parent_directory(path)?;
+        }
         Ok(Self { file })
     }
+}
+
+#[cfg(unix)]
+fn sync_parent_directory(path: &Path) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    File::open(parent)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_parent_directory(_path: &Path) -> io::Result<()> {
+    // The standard library does not expose portable directory-handle
+    // durability on every supported platform.
+    Ok(())
 }
 
 impl Storage for FileStorage {
