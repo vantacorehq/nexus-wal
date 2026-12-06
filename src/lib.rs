@@ -286,7 +286,9 @@ impl FileStorage {
             }
             Err(error) => return Err(error),
         };
-        if created {
+        if created || file.metadata()?.len() == 0 {
+            // Retry the directory barrier for a zero-length file left behind
+            // by an earlier open whose directory sync failed.
             sync_parent_directory(path)?;
         }
         Ok(Self { file })
