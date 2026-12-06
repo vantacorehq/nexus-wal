@@ -1,29 +1,48 @@
-// NEXUS-WAL - length-prefixed CRC32 log with sync_data after each append.
-// Compile: cargo build --release
-// Run: ./target/release/nexus-wal
+//! Small persistence/recovery walkthrough for the NEXUS-WAL library.
+//!
+//! Run with an optional log path:
+//!   cargo run --release -- [path/to/store.wal]
+//!
+//! The demo seeds a new log once, closes it, and reopens it to verify recovery.
+//! Existing logs are read without appending duplicate sample records.
 
 use std::io;
+use std::path::PathBuf;
 
 use nexus_wal::WalEngine;
 
 fn main() -> io::Result<()> {
-    let log_path = "nexus_data.wal";
-    println!("[NEXUS-WAL] Initializing storage engine...");
+    let path = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("nexus_data.wal"));
 
-    let mut wal = WalEngine::open(log_path)?;
+    println!("[NEXUS-WAL] Opening {}", path.display());
+    let mut wal = WalEngine::open(&path)?;
 
-    println!("[NEXUS-WAL] Appending records...");
-    wal.append("user:1001", "balance: 5000")?;
-    wal.append("user:1002", "balance: 1200")?;
-    wal.append("config:network", "mainnet")?;
-    println!("[NEXUS-WAL] Records written and synced to disk.");
+    if wal.is_empty() {
+        wal.append_batch(&[
+            ("user:1001", "balance: 5000"),
+            ("user:1002", "balance: 1200"),
+            ("config:network", "mainnet"),
+        ])?;
+        println!("[NEXUS-WAL] Seed records appended and synced.");
+    } else {
+        println!(
+            "[NEXUS-WAL] Existing log contains {} records; leaving it unchanged.",
+            wal.len()
+        );
+    }
 
-    println!("\n--- Simulating System Crash and Restart ---\n");
-    let mut wal_recovered = WalEngine::open(log_path)?;
-    let recovered = wal_recovered.recover_records()?;
-    println!("[NEXUS-WAL] Recovered {} records", recovered.len());
-    for rec in &recovered {
-        println!("  -> [{}] = {}", rec.key, rec.value);
+    // Drop the first handle before reopening: this demonstrates a real
+    // close/reopen recovery path without pretending to simulate power loss.
+    drop(wal);
+
+    let mut reopened = WalEngine::open(&path)?;
+    let recovered = reopened.recover_records()?;
+    println!("[NEXUS-WAL] Recovered {} records:", recovered.len());
+    for record in &recovered {
+        println!("  [{}] = {}", record.key, record.value);
     }
 
     Ok(())
