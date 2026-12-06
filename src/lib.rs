@@ -1009,9 +1009,7 @@ mod tests {
     fn decoder_handles_large_record_streams() {
         let mut bytes = Vec::new();
         for index in 0..20_000u32 {
-            bytes.extend_from_slice(
-                &encode_record(&format!("key-{index}"), "value").unwrap(),
-            );
+            bytes.extend_from_slice(&encode_record(&format!("key-{index}"), "value").unwrap());
         }
 
         let decoded = decode_records(&bytes);
