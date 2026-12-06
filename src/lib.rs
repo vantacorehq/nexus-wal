@@ -924,6 +924,22 @@ mod tests {
     }
 
     #[test]
+    fn logical_len_includes_buffered_records_before_the_durability_barrier() {
+        let storage = FaultyStorage::new(FaultConfig::default());
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        wal.append_buffered("pending", "value").unwrap();
+
+        assert_eq!(wal.len(), 1);
+        assert_eq!(wal.durable_len(), 0);
+
+        let records = wal.recover_records().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].key, "pending");
+        assert_eq!(wal.len(), 1);
+        assert_eq!(wal.durable_len(), PAGE_SIZE as u64);
+    }
+
+    #[test]
     fn torn_group_commit_recovers_only_the_complete_record_prefix() {
         let config = FaultConfig {
             tear_after_writes: Some(0),
