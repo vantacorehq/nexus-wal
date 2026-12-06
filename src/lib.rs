@@ -453,7 +453,8 @@ impl<S: Storage> WalEngine<S> {
         self.storage
     }
 
-    /// Number of known records. Treat this value as stale while `is_poisoned()` is true.
+    /// Number of known records, including records still in the in-memory pending group.
+    /// Treat this value as stale while `is_poisoned()` is true.
     pub fn len(&self) -> u64 {
         self.records
     }
@@ -502,6 +503,10 @@ impl<S: Storage> WalEngine<S> {
         self.flush()
     }
 
+    /// Append a group of records and commit them with one durability barrier.
+    ///
+    /// This is a group-commit operation, not an atomic transaction: after a
+    /// torn storage write, recovery may retain a complete prefix of the batch.
     pub fn append_batch(&mut self, entries: &[(&str, &str)]) -> io::Result<()> {
         self.ensure_healthy()?;
         let mut batch = Vec::new();
@@ -916,6 +921,29 @@ mod tests {
         assert_eq!(records[0].key, "persisted");
         drop(reopened);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn torn_group_commit_recovers_only_the_complete_record_prefix() {
+        let config = FaultConfig {
+            tear_after_writes: Some(0),
+            bit_flip_prob: 0.0,
+            drop_sync: false,
+        };
+        let storage = FaultyStorage::new(config);
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        let large = "x".repeat(3_000);
+        wal.append_batch(&[("first", &large), ("second", &large)])
+            .unwrap();
+
+        let mut storage = wal.into_storage();
+        storage.simulate_crash().unwrap();
+        let mut recovered = WalEngine::with_storage(storage).unwrap();
+        let records = recovered.recover_records().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].key, "first");
+        assert_eq!(records[0].value, large);
+        assert_eq!(recovered.len(), 1);
     }
 
     #[test]
