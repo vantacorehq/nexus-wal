@@ -1002,6 +1002,21 @@ mod tests {
     }
 
     #[test]
+    fn decoder_handles_large_record_streams() {
+        let mut bytes = Vec::new();
+        for index in 0..20_000u32 {
+            bytes.extend_from_slice(
+                &encode_record(&format!("key-{index}"), "value").unwrap(),
+            );
+        }
+
+        let decoded = decode_records(&bytes);
+        assert_eq!(decoded.stop, StopReason::End);
+        assert_eq!(decoded.records.len(), 20_000);
+        assert_eq!(decoded.records[19_999].key, "key-19999");
+    }
+
+    #[test]
     fn group_commit_alignment() {
         let storage = FaultyStorage::new(FaultConfig::default());
         let mut wal = WalEngine::with_storage(storage).unwrap();
