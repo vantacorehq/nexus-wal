@@ -107,7 +107,7 @@ Calling `simulate_crash` then discards those volatile writes. This is a fault
 model for testing how a storage layer that lies about persistence can break
 application-level durability; it is not normal `FileStorage` behavior.
 
-CRC32 detects accidental corruption; it is not an authentication mechanism and does not protect against an attacker who can rewrite records and checksums. `FileStorage` relies on the platform filesystem's `sync_data` semantics; this library does not currently fsync a newly created parent directory.
+CRC32 detects accidental corruption; it is not an authentication mechanism and does not protect against an attacker who can rewrite records and checksums. `FileStorage` relies on the platform filesystem's `sync_data` semantics. On Unix, creating a new WAL also syncs its parent directory so the directory entry is covered by a durability barrier; the standard library does not expose a portable equivalent on every non-Unix platform.
 
 ## Build & test
 
