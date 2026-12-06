@@ -83,6 +83,10 @@ Group commit amortizes the durability barrier; it is **not** a multi-record
 transaction. If a write is torn, recovery preserves complete records at the
 front of the batch and truncates the incomplete tail.
 
+`len()` counts accepted records, including those still in the pending buffer;
+`durable_len()` reports the page-aligned byte offset covered by a successful
+durability barrier.
+
 ## Fuzzing the decoder
 
 ```bash
