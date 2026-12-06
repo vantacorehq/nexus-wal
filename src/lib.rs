@@ -852,7 +852,11 @@ mod tests {
         let decoded = decode_records(&bytes);
         assert_eq!(decoded.stop, StopReason::End);
         assert_eq!(
-            decoded.records.iter().map(|record| record.key.as_str()).collect::<Vec<_>>(),
+            decoded
+                .records
+                .iter()
+                .map(|record| record.key.as_str())
+                .collect::<Vec<_>>(),
             vec!["first", "second"]
         );
     }
