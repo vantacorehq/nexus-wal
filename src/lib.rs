@@ -75,31 +75,30 @@ fn read_u32(buf: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.try_into().ok()?))
 }
 
+fn zero_padding_end(buffer: &[u8], offset: usize) -> Option<usize> {
+    let page_end = (offset / PAGE_SIZE)
+        .checked_add(1)?
+        .checked_mul(PAGE_SIZE)?;
+    let end = page_end.min(buffer.len());
+    buffer[offset..end]
+        .iter()
+        .all(|&byte| byte == 0)
+        .then_some(end)
+}
+
 pub fn decode_records(buffer: &[u8]) -> DecodeResult {
     let mut records = Vec::new();
     let mut offset = 0usize;
     while offset < buffer.len() {
-        if buffer[offset..].iter().all(|&b| b == 0) {
-            return DecodeResult {
-                records,
-                stop: StopReason::End,
-                stop_offset: offset,
-            };
-        }
-        // A flushed page is zero-padded. Skip a complete zero-filled page
-        // when later pages contain additional committed records.
-        let page_end = (offset / PAGE_SIZE)
-            .checked_add(1)
-            .and_then(|page| page.checked_mul(PAGE_SIZE))
-            .unwrap_or(buffer.len());
-        if page_end <= buffer.len() && buffer[offset..page_end].iter().all(|&byte| byte == 0) {
-            offset = page_end;
-            continue;
-        }
         if buffer.len().saturating_sub(offset) < 12 {
+            let stop = if buffer[offset..].iter().all(|&byte| byte == 0) {
+                StopReason::End
+            } else {
+                StopReason::Truncated
+            };
             return DecodeResult {
                 records,
-                stop: StopReason::Truncated,
+                stop,
                 stop_offset: offset,
             };
         }
@@ -149,6 +148,17 @@ pub fn decode_records(buffer: &[u8]) -> DecodeResult {
         let record_end = match offset.checked_add(record_size) {
             Some(n) if n <= buffer.len() => n,
             _ => {
+                if let Some(end) = zero_padding_end(buffer, offset) {
+                    if end == buffer.len() {
+                        return DecodeResult {
+                            records,
+                            stop: StopReason::End,
+                            stop_offset: offset,
+                        };
+                    }
+                    offset = end;
+                    continue;
+                }
                 return DecodeResult {
                     records,
                     stop: StopReason::Truncated,
@@ -168,6 +178,20 @@ pub fn decode_records(buffer: &[u8]) -> DecodeResult {
             }
         };
         if stored_crc != crc32(payload) {
+            // Zero-filled page gaps are padding, not malformed records. Only
+            // inspect the remainder of this page on a failed candidate; valid
+            // records avoid rescanning the entire remaining WAL on every loop.
+            if let Some(end) = zero_padding_end(buffer, offset) {
+                if end == buffer.len() {
+                    return DecodeResult {
+                        records,
+                        stop: StopReason::End,
+                        stop_offset: offset,
+                    };
+                }
+                offset = end;
+                continue;
+            }
             return DecodeResult {
                 records,
                 stop: StopReason::CrcMismatch,
@@ -816,6 +840,21 @@ mod tests {
         let decoded = decode_records(&bytes);
         assert_eq!(decoded.stop, StopReason::Truncated);
         assert_eq!(decoded.records.len(), 1);
+    }
+
+    #[test]
+    fn decoder_skips_zero_filled_page_gaps_between_records() {
+        let mut bytes = encode_record("first", "value").unwrap();
+        bytes.resize(PAGE_SIZE, 0);
+        bytes.extend_from_slice(&encode_record("second", "value").unwrap());
+        bytes.resize(PAGE_SIZE * 2, 0);
+
+        let decoded = decode_records(&bytes);
+        assert_eq!(decoded.stop, StopReason::End);
+        assert_eq!(
+            decoded.records.iter().map(|record| record.key.as_str()).collect::<Vec<_>>(),
+            vec!["first", "second"]
+        );
     }
 
     #[test]
