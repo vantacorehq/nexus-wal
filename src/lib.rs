@@ -8,17 +8,33 @@ use std::io::Read;
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::Path;
 
+const CRC32_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut index = 0usize;
+    while index < table.len() {
+        let mut crc = index as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+            bit += 1;
+        }
+        table[index] = crc;
+        index += 1;
+    }
+    table
+};
+
+/// IEEE CRC-32, using a compile-time lookup table to avoid eight bit-steps
+/// per input byte on the WAL hot path.
 pub fn crc32(data: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
     for &byte in data {
-        crc ^= byte as u32;
-        for _ in 0..8 {
-            if crc & 1 != 0 {
-                crc = (crc >> 1) ^ 0xEDB8_8320;
-            } else {
-                crc >>= 1;
-            }
-        }
+        let index = ((crc ^ u32::from(byte)) & 0xff) as usize;
+        crc = (crc >> 8) ^ CRC32_TABLE[index];
     }
     !crc
 }
@@ -805,6 +821,34 @@ impl<S: Storage> WalEngine<S> {
 mod tests {
     use super::*;
 
+    struct ShortReadStorage {
+        inner: FaultyStorage,
+        max_read: usize,
+    }
+
+    impl Storage for ShortReadStorage {
+        fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
+            self.inner.write_at(offset, data)
+        }
+
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+            let limit = buf.len().min(self.max_read.max(1));
+            self.inner.read_at(offset, &mut buf[..limit])
+        }
+
+        fn sync_data(&mut self) -> io::Result<()> {
+            self.inner.sync_data()
+        }
+
+        fn len(&self) -> io::Result<u64> {
+            self.inner.len()
+        }
+
+        fn truncate(&mut self, len: u64) -> io::Result<()> {
+            self.inner.truncate(len)
+        }
+    }
+
     struct FailingStorage {
         inner: FaultyStorage,
         fail_next_write: bool,
@@ -841,6 +885,37 @@ mod tests {
     #[test]
     fn crc32_matches_standard_check_vector() {
         assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+    }
+
+    #[test]
+    fn crc32_is_independent_of_input_chunk_boundaries() {
+        let input = b"nexus-wal checksum hot path";
+        let whole = crc32(input);
+        let mut split = Vec::new();
+        split.extend_from_slice(&input[..7]);
+        split.extend_from_slice(&input[7..19]);
+        split.extend_from_slice(&input[19..]);
+        assert_eq!(crc32(&split), whole);
+    }
+
+    #[test]
+    fn recovery_handles_storage_that_returns_short_reads() {
+        let mut seed = FaultyStorage::new(FaultConfig::default());
+        let first = encode_record("first", "payload").unwrap();
+        let second = encode_record("second", "payload").unwrap();
+        seed.write_at(0, &first).unwrap();
+        seed.write_at(first.len() as u64, &second).unwrap();
+        seed.sync_data().unwrap();
+        let storage = ShortReadStorage {
+            inner: seed,
+            max_read: 3,
+        };
+
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        let records = wal.recover_records().unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].key, "first");
+        assert_eq!(records[1].key, "second");
     }
 
     #[test]
