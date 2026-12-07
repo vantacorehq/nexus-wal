@@ -107,14 +107,22 @@ pub fn decode_records(buffer: &[u8]) -> DecodeResult {
     let mut offset = 0usize;
     while offset < buffer.len() {
         if buffer.len().saturating_sub(offset) < 12 {
-            let stop = if buffer[offset..].iter().all(|&byte| byte == 0) {
-                StopReason::End
-            } else {
-                StopReason::Truncated
-            };
+            // Inspect only this page's remainder: a short zero-padding tail
+            // may precede another valid record on the next page.
+            if let Some(end) = zero_padding_end(buffer, offset) {
+                if end == buffer.len() {
+                    return DecodeResult {
+                        records,
+                        stop: StopReason::End,
+                        stop_offset: offset,
+                    };
+                }
+                offset = end;
+                continue;
+            }
             return DecodeResult {
                 records,
-                stop,
+                stop: StopReason::Truncated,
                 stop_offset: offset,
             };
         }
@@ -944,6 +952,24 @@ mod tests {
         let decoded = decode_records(&bytes);
         assert_eq!(decoded.stop, StopReason::Truncated);
         assert_eq!(decoded.records.len(), 1);
+    }
+
+    #[test]
+    fn decoder_skips_short_page_tail_before_next_page_record() {
+        let value = "x".repeat(PAGE_SIZE - 12 - 5 - 5);
+        let first = encode_record("first", &value).unwrap();
+        assert_eq!(PAGE_SIZE - first.len(), 5);
+        let mut bytes = first;
+        bytes.resize(PAGE_SIZE, 0);
+        bytes.extend_from_slice(&encode_record("second", "value").unwrap());
+        bytes.resize(PAGE_SIZE * 2, 0);
+
+        let decoded = decode_records(&bytes);
+        assert_eq!(decoded.stop, StopReason::End);
+        assert_eq!(
+            decoded.records.iter().map(|record| record.key.as_str()).collect::<Vec<_>>(),
+            vec!["first", "second"]
+        );
     }
 
     #[test]
