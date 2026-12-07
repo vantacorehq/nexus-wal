@@ -91,7 +91,7 @@ let mut wal = WalEngine::with_storage(storage)?;
 - Recovery discards uncertain in-memory pending data, treats storage as authoritative, and retries the durability barrier.
 - The current recovery path reads the WAL into memory. This is a compact engine component, not an unbounded multi-terabyte log service.
 - Use one writer process per file. The file backend does not implement cross-process locking.
-- On Unix, creating a new WAL also syncs its parent directory. A portable equivalent is not exposed by the standard library on every platform.
+- On Unix, new WAL files use owner-only `0600` permissions and their parent directory is synced before the file is exposed. A portable directory-sync equivalent is not exposed by the standard library on every platform.
 
 Version 2.0 is a breaking API release: `encode_record` and `append_buffered` return `io::Result`; callers must handle encoding and allocation failures.
 
