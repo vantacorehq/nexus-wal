@@ -297,12 +297,7 @@ pub struct FileStorage {
 impl FileStorage {
     pub fn open<P: AsRef<Path>>(path: P) -> io::Result<Self> {
         let path = path.as_ref();
-        let (file, created) = match OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(path)
-        {
+        let (file, created) = match create_new_file(path) {
             Ok(file) => (file, true),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 let file = OpenOptions::new().read(true).write(true).open(path)?;
@@ -333,6 +328,27 @@ fn sync_parent_directory(_path: &Path) -> io::Result<()> {
     // The standard library does not expose portable directory-handle
     // durability on every supported platform.
     Ok(())
+}
+
+#[cfg(unix)]
+fn create_new_file(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn create_new_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(path)
 }
 
 impl Storage for FileStorage {
@@ -1082,6 +1098,26 @@ mod tests {
             vec!["a", "b"]
         );
         assert_eq!(wal.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn newly_created_wal_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = std::env::temp_dir().join(format!(
+            "nexus-wal-private-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let storage = FileStorage::open(&path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        drop(storage);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
