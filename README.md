@@ -1,60 +1,55 @@
-<p align="center">
-  <img src="banner.svg" alt="NEXUS-WAL — durable append-only log engine" width="100%">
-</p>
-
 # NEXUS-WAL
 
-**A zero-dependency Rust write-ahead log with explicit durability barriers and deterministic recovery tests.**
+A dependency-free Rust write-ahead log with checksummed records, group commit, and deterministic recovery.
 
-NEXUS-WAL stores length-prefixed records with CRC-32 checksums, groups buffered appends behind a durability barrier, and recovers a valid log prefix after an interrupted write.
+NEXUS-WAL stores length-prefixed records with CRC-32 checksums. Buffered appends can be committed behind an explicit durability barrier, and recovery reconstructs the valid log prefix after an interrupted write.
 
-## Record lifecycle
+## Design
 
 ```text
-append ──► encode ──► buffer / page-align ──► sync_data
-   │                                         │
-   └─────────────────────────────────────────┘
-                       │
-                 crash / reopen
-                       ▼
-              scan and validate frames
-                       │
-          ┌────────────┴────────────┐
-          ▼                         ▼
-   incomplete final tail     complete corruption
-      truncate tail             return error
-          │                         │
-          ▼                         ▼
-   replay valid prefix         preserve bytes
+append -> encode -> buffer / page-align -> sync_data
+                                          |
+                                      reopen
+                                          v
+                                  validate frames
+                                     /      \
+                           incomplete tail  corruption
+                                |               |
+                           truncate tail    return error
 ```
 
-## Core properties
+An incomplete final frame is truncated during recovery. A complete frame with an invalid checksum or invalid UTF-8 is reported as corruption and left untouched.
+
+## Features
 
 - Length-prefixed records with CRC-32 and UTF-8 validation.
-- Recovery truncates an incomplete final record; a complete record with invalid checksum or UTF-8 returns `InvalidData` and remains untouched.
-- Group commit amortizes `Storage::sync_data` across buffered records.
-- 4 KiB logical page alignment defines predictable recovery boundaries. The file backend uses buffered I/O; this is not `O_DIRECT` or a DMA-alignment guarantee.
-- A `Storage` abstraction supports deterministic fault injection.
-- Decoder bounds checks prevent panics on arbitrary input bytes.
-- Mutating operations require `&mut self`; a handle has one active writer.
-- Zero runtime dependencies.
+- Group commit to amortize `Storage::sync_data` across buffered records.
+- 4 KiB logical page alignment for predictable recovery boundaries.
+- A `Storage` abstraction for deterministic fault injection.
+- Bounds-checked decoding for arbitrary input bytes.
+- Single-writer handle semantics enforced through mutable access.
+- No runtime dependencies.
 
-A successful storage barrier is only as durable as the underlying storage implementation and filesystem semantics. CRC-32 detects accidental corruption; it is not an authentication mechanism.
+CRC-32 detects accidental corruption; it is not an authentication mechanism. The file backend uses buffered I/O. Logical page alignment is not an `O_DIRECT` or DMA-alignment guarantee.
 
-## Quick start
+## Rust API
 
 ```rust
 use nexus_wal::WalEngine;
 
-let mut wal = WalEngine::open("data.wal")?;
-wal.append("user:42", r#"{"balance":100}"#)?;
-wal.append_batch(&[
-    ("evt:1", "created"),
-    ("evt:2", "updated"),
-])?;
+fn main() -> Result<(), std::io::Error> {
+    let mut wal = WalEngine::open("data.wal")?;
 
-let records = wal.recover_records()?;
-# Ok::<(), std::io::Error>(())
+    wal.append("user:42", r#"{"balance":100}"#)?;
+    wal.append_batch(&[
+        ("evt:1", "created"),
+        ("evt:2", "updated"),
+    ])?;
+
+    let records = wal.recover_records()?;
+    println!("recovered {} records", records.len());
+    Ok(())
+}
 ```
 
 ## Group commit
@@ -62,12 +57,12 @@ let records = wal.recover_records()?;
 ```rust
 wal.append_buffered("k1", "v1")?;
 wal.append_buffered("k2", "v2")?;
-wal.flush()?; // one sync_data barrier for the pending group
+wal.flush()?;
 ```
 
-Group commit is not a multi-record transaction. If a write is torn, recovery retains complete records at the front and truncates the incomplete tail. `len()` counts accepted records, including buffered records; `durable_len()` reports the byte offset covered by a successful barrier.
+A group commit is not a multi-record transaction. If a write is torn, recovery retains complete leading records and truncates the incomplete tail. `len()` counts accepted records, including buffered records; `durable_len()` reports the byte offset covered by a successful barrier.
 
-## Deterministic fault model
+## Fault injection
 
 ```rust
 use nexus_wal::{FaultConfig, FaultyStorage, WalEngine};
@@ -82,27 +77,27 @@ let mut wal = WalEngine::with_storage(storage)?;
 # Ok::<(), std::io::Error>(())
 ```
 
-`FaultyStorage` keeps volatile and durable images separately. It can tear writes, alter bytes, or simulate a storage layer that reports a successful sync without advancing its durable image. That last behavior deliberately violates the storage contract and exists to test the consequences of a lying durability barrier.
+`FaultyStorage` maintains separate volatile and durable images. It can tear writes, alter bytes, and simulate a storage layer that reports a successful sync without advancing its durable image.
 
-## Recovery and operational constraints
+## Operational contract
 
-- On open, recovery scans the existing log and truncates only an incomplete final frame.
-- After a write, sync, or in-place truncation error, the handle becomes poisoned. Use `is_poisoned()` to inspect it and `recover_records()` to reconcile the storage image before writing again.
-- Recovery discards uncertain in-memory pending data, treats storage as authoritative, and retries the durability barrier.
-- The current recovery path reads the WAL into memory. This is a compact engine component, not an unbounded multi-terabyte log service.
-- Use one writer process per file. The file backend does not implement cross-process locking.
-- On Unix, new WAL files use owner-only `0600` permissions and their parent directory is synced before the file is exposed. A portable directory-sync equivalent is not exposed by the standard library on every platform.
+- The current recovery path reads the WAL into memory; it is intended as a compact engine component, not an unbounded multi-terabyte log service.
+- Use one writer process per file. Cross-process locking is not implemented.
+- After a write, sync, or in-place truncation error, the handle becomes poisoned. Inspect `is_poisoned()`; reconcile the storage image with `recover_records()` before writing again.
+- Recovery discards uncertain in-memory pending data and treats storage as authoritative.
+- A successful barrier is only as durable as the underlying storage implementation and filesystem semantics.
 
-Version 2.0 is a breaking API release: `encode_record` and `append_buffered` return `io::Result`; callers must handle encoding and allocation failures.
+Version 2.0 contains breaking API changes: `encode_record` and `append_buffered` return `io::Result`.
 
-## Validation
+## Verification
 
 ```bash
 cargo test
 cargo clippy -- -D warnings
-cargo install cargo-fuzz
 cargo fuzz run decode
 ```
+
+Install cargo-fuzz separately before running the fuzz target.
 
 ## License
 
