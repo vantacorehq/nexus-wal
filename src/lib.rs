@@ -1125,6 +1125,31 @@ mod tests {
     }
 
     #[test]
+    fn truncate_sync_failure_rolls_back_the_previous_committed_image() {
+        let storage = FailingStorage {
+            inner: FaultyStorage::new(FaultConfig::default()),
+            fail_next_write: false,
+            fail_next_sync: false,
+        };
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        wal.append_batch(&[("a", "1"), ("b", "2"), ("c", "3")])
+            .unwrap();
+        wal.storage.fail_next_sync = true;
+
+        assert!(wal.truncate_to(1).is_err());
+        assert!(
+            !wal.is_poisoned(),
+            "successful rollback sync must preserve a usable handle"
+        );
+        let records = wal.recover_records().unwrap();
+        assert_eq!(
+            records.iter().map(|record| record.key.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b", "c"]
+        );
+        assert_eq!(wal.len(), 3);
+    }
+
+    #[test]
     fn truncate_to_keeps_exact_record_prefix() {
         let storage = FaultyStorage::new(FaultConfig::default());
         let mut wal = WalEngine::with_storage(storage).unwrap();
