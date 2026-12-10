@@ -879,6 +879,36 @@ mod tests {
         }
     }
 
+    struct FailingReadStorage {
+        inner: FaultyStorage,
+        fail_next_read: std::sync::atomic::AtomicBool,
+    }
+
+    impl Storage for FailingReadStorage {
+        fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
+            self.inner.write_at(offset, data)
+        }
+
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+            if self.fail_next_read.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return Err(io::Error::other("injected read failure"));
+            }
+            self.inner.read_at(offset, buf)
+        }
+
+        fn sync_data(&mut self) -> io::Result<()> {
+            self.inner.sync_data()
+        }
+
+        fn len(&self) -> io::Result<u64> {
+            self.inner.len()
+        }
+
+        fn truncate(&mut self, len: u64) -> io::Result<()> {
+            self.inner.truncate(len)
+        }
+    }
+
     struct FailingStorage {
         inner: FaultyStorage,
         fail_next_write: bool,
@@ -926,6 +956,31 @@ mod tests {
         split.extend_from_slice(&input[7..19]);
         split.extend_from_slice(&input[19..]);
         assert_eq!(crc32(&split), whole);
+    }
+
+    #[test]
+    fn transient_recovery_read_failure_poisoned_handle_can_recover() {
+        let storage = FailingReadStorage {
+            inner: FaultyStorage::new(FaultConfig::default()),
+            fail_next_read: std::sync::atomic::AtomicBool::new(false),
+        };
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+        wal.append("stable", "value").unwrap();
+
+        wal.storage
+            .fail_next_read
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            wal.recover_records().unwrap_err().kind(),
+            io::ErrorKind::Other
+        );
+        assert!(wal.is_poisoned());
+
+        let records = wal.recover_records().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].key, "stable");
+        assert_eq!(records[0].value, "value");
+        assert!(!wal.is_poisoned());
     }
 
     #[test]
