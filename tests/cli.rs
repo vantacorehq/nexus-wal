@@ -72,6 +72,9 @@ fn cli_reports_missing_keys_and_invalid_record_counts() {
     let missing = run(&path, &["get", "absent"]);
     assert_eq!(missing.status.code(), Some(1));
 
+    let seeded = run(&path, &["put", "seed", "value"]);
+    assert!(seeded.status.success());
+
     let invalid = run(&path, &["truncate", "-1"]);
     assert_eq!(invalid.status.code(), Some(2));
 
