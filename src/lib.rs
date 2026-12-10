@@ -1591,9 +1591,7 @@ mod tests {
             let mut key = String::new();
             let mut value = String::new();
             for position in 0..key_len {
-                key.push(
-                    alphabet[(state.wrapping_add(position as u64) as usize) % alphabet.len()],
-                );
+                key.push(alphabet[(state.wrapping_add(position as u64) as usize) % alphabet.len()]);
                 state = state.rotate_left(5).wrapping_add(0x517c_c1b7);
             }
             for position in 0..value_len {
@@ -1612,5 +1610,4 @@ mod tests {
         assert_eq!(decoded.records, expected);
         assert_eq!(decoded.records.len(), 512);
     }
-
 }
