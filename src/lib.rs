@@ -1575,7 +1575,7 @@ mod tests {
 
     #[test]
     fn deterministic_utf8_record_corpus_roundtrips_through_stream_decoder() {
-        let alphabet = ['a', 'Z', '0', '_', '-', 'Ж', '界', '🦀', '\\n', '\\t'];
+        let alphabet = ['a', 'Z', '0', '_', '-', 'Ж', '界', '🦀', '\n', '\t'];
         let mut state = 0x243f_6a88_85a3_08d3u64;
         let mut stream = Vec::new();
         let mut expected = Vec::new();
@@ -1591,11 +1591,15 @@ mod tests {
             let mut key = String::new();
             let mut value = String::new();
             for position in 0..key_len {
-                key.push(alphabet[(state.wrapping_add(position as u64) as usize) % alphabet.len()]);
+                key.push(
+                    alphabet[(state.wrapping_add(position as u64) as usize) % alphabet.len()],
+                );
                 state = state.rotate_left(5).wrapping_add(0x517c_c1b7);
             }
             for position in 0..value_len {
-                value.push(alphabet[(state.wrapping_add(position as u64) as usize) % alphabet.len()]);
+                value.push(
+                    alphabet[(state.wrapping_add(position as u64) as usize) % alphabet.len()],
+                );
                 state = state.rotate_left(7).wrapping_add(0x6eed_0e9d);
             }
 
