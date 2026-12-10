@@ -36,6 +36,9 @@ fn run() -> Result<(), (u8, String)> {
         .map(|value| value.into_string().map_err(|_| (2, "arguments must be valid UTF-8".into())))
         .collect::<Result<Vec<_>, _>>()?;
 
+    if command != "put" && !path.is_file() {
+        return Err((1, format!("WAL does not exist: {}", path.display())));
+    }
     let mut wal = WalEngine::open(&path).map_err(fail)?;
     match command.as_str() {
         "put" if rest.len() == 2 => {
