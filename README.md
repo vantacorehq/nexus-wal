@@ -64,7 +64,7 @@ cargo run --release -- data.wal check
 cargo run --release -- data.wal truncate 100
 ```
 
-`get` returns the latest record for a key. `check` runs recovery and reports the validated record count and durable byte length. `truncate` keeps the first N records and rewrites the journal; back up important logs before using it.
+`get` returns the latest record for a key. `list` emits tab-separated rows and escapes backslashes, tabs, newlines, carriage returns, and other control characters so one record always occupies one output line. `check` runs recovery and reports the validated record count and durable byte length. `truncate` keeps the first N records and rewrites the journal; back up important logs before using it.
 
 ## Group commit
 
