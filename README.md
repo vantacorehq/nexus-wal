@@ -52,6 +52,20 @@ fn main() -> Result<(), std::io::Error> {
 }
 ```
 
+## Command-line interface
+
+The binary can append and inspect a WAL directly:
+
+```bash
+cargo run --release -- data.wal put user:42 '{"balance":100}'
+cargo run --release -- data.wal get user:42
+cargo run --release -- data.wal list
+cargo run --release -- data.wal check
+cargo run --release -- data.wal truncate 100
+```
+
+`get` returns the latest record for a key. `check` runs recovery and reports the validated record count and durable byte length. `truncate` keeps the first N records and rewrites the journal; back up important logs before using it.
+
 ## Group commit
 
 ```rust
