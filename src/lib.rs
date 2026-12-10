@@ -1248,6 +1248,29 @@ mod tests {
     }
 
     #[test]
+    fn engine_reopens_every_torn_tail_as_the_same_committed_prefix() {
+        let first = encode_record("committed", "durable-value").unwrap();
+        let second = encode_record("pending", &"payload".repeat(128)).unwrap();
+        let mut stream = first.clone();
+        stream.extend_from_slice(&second);
+
+        for cut in first.len()..stream.len() {
+            let mut storage = FaultyStorage::new(FaultConfig::default());
+            storage.data.extend_from_slice(&stream[..cut]);
+            storage.durable_data = storage.data.clone();
+
+            let mut reopened = WalEngine::with_storage(storage)
+                .unwrap_or_else(|error| panic!("reopen failed at byte {cut}: {error}"));
+            assert_eq!(reopened.len(), 1, "record count at byte {cut}");
+            assert_eq!(reopened.durable_len(), PAGE_SIZE as u64);
+            let records = reopened.recover_records().unwrap();
+            assert_eq!(records.len(), 1, "recovered count at byte {cut}");
+            assert_eq!(records[0].key, "committed");
+            assert_eq!(records[0].value, "durable-value");
+        }
+    }
+
+    #[test]
     fn decoder_handles_large_record_streams() {
         let mut bytes = Vec::new();
         for index in 0..20_000u32 {
