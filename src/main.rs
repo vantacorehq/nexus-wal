@@ -37,6 +37,12 @@ fn run() -> Result<(), (u8, String)> {
         })
         .collect::<Result<Vec<_>, _>>()?;
 
+    if !matches!(
+        command.as_str(),
+        "put" | "get" | "list" | "check" | "truncate"
+    ) {
+        return Err((2, usage()));
+    }
     if command != "put" && !path.is_file() {
         return Err((1, format!("WAL does not exist: {}", path.display())));
     }
