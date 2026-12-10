@@ -92,6 +92,12 @@ fn read_u32(buf: &[u8], offset: usize) -> Option<u32> {
 }
 
 fn zero_padding_end(buffer: &[u8], offset: usize) -> Option<usize> {
+    // Padding is only valid after at least one complete record. Treating a
+    // zero-filled first page as padding would silently accept a damaged WAL
+    // header/first record as an empty log.
+    if offset == 0 {
+        return None;
+    }
     let page_end = (offset / PAGE_SIZE)
         .checked_add(1)?
         .checked_mul(PAGE_SIZE)?;
@@ -1019,6 +1025,27 @@ mod tests {
         let decoded = decode_records(&bytes);
         assert_eq!(decoded.stop, StopReason::End);
         assert_eq!(decoded.records.len(), 1);
+    }
+
+    #[test]
+    fn zero_filled_first_page_is_corruption_not_empty_log() {
+        let bytes = vec![0; PAGE_SIZE];
+        let decoded = decode_records(&bytes);
+        assert_eq!(decoded.stop, StopReason::CrcMismatch);
+        assert_eq!(decoded.stop_offset, 0);
+        assert!(decoded.records.is_empty());
+    }
+
+    #[test]
+    fn zero_filled_prefix_cannot_hide_a_later_valid_record() {
+        let mut bytes = vec![0; PAGE_SIZE];
+        bytes.extend_from_slice(&encode_record("later", "value").unwrap());
+        bytes.resize(PAGE_SIZE * 2, 0);
+
+        let decoded = decode_records(&bytes);
+        assert_eq!(decoded.stop, StopReason::CrcMismatch);
+        assert_eq!(decoded.stop_offset, 0);
+        assert!(decoded.records.is_empty());
     }
 
     #[test]
