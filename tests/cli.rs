@@ -87,7 +87,11 @@ fn list_escapes_control_characters_without_splitting_records() {
     let key = "account\t2\n";
     let value = "line1\nline2\tend\\tail\u{0001}";
     let put = run(&path, &["put", key, value]);
-    assert!(put.status.success(), "{}", String::from_utf8_lossy(&put.stderr));
+    assert!(
+        put.status.success(),
+        "{}",
+        String::from_utf8_lossy(&put.stderr)
+    );
 
     let list = run(&path, &["list"]);
     assert!(list.status.success());
