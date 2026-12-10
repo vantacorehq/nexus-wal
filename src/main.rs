@@ -9,6 +9,7 @@
 
 use nexus_wal::WalEngine;
 use std::env;
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -61,7 +62,12 @@ fn run() -> Result<(), (u8, String)> {
         }
         "list" if rest.is_empty() => {
             for (index, record) in wal.recover_records().map_err(fail)?.iter().enumerate() {
-                println!("{}\t{}\t{}", index + 1, record.key, record.value);
+                println!(
+                    "{}\t{}\t{}",
+                    index + 1,
+                    escape_tsv_field(&record.key),
+                    escape_tsv_field(&record.value)
+                );
             }
         }
         "check" if rest.is_empty() => {
@@ -82,6 +88,25 @@ fn run() -> Result<(), (u8, String)> {
         _ => return Err((2, usage())),
     }
     Ok(())
+}
+
+/// Escape control characters so each list record remains one TSV row.
+fn escape_tsv_field(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '\\' => escaped.push_str("\\\\"),
+            '\t' => escaped.push_str("\\t"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            character if character.is_control() => {
+                write!(&mut escaped, "\\u{{{:x}}}", character as u32)
+                    .expect("writing to String cannot fail");
+            }
+            character => escaped.push(character),
+        }
+    }
+    escaped
 }
 
 fn fail(error: impl std::fmt::Display) -> (u8, String) {
