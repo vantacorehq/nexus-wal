@@ -24,10 +24,7 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), (u8, String)> {
     let mut args = env::args_os().skip(1);
-    let path = args
-        .next()
-        .map(PathBuf::from)
-        .ok_or_else(|| (2, usage()))?;
+    let path = args.next().map(PathBuf::from).ok_or_else(|| (2, usage()))?;
     let command = args
         .next()
         .and_then(|value| value.into_string().ok())
