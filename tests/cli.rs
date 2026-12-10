@@ -24,9 +24,17 @@ fn run(path: &PathBuf, args: &[&str]) -> Output {
 fn cli_appends_reads_lists_and_truncates_durable_records() {
     let path = path();
     let first = run(&path, &["put", "account:1", "balance:100"]);
-    assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
     let second = run(&path, &["put", "account:2", "balance:250"]);
-    assert!(second.status.success(), "{}", String::from_utf8_lossy(&second.stderr));
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
 
     let get = run(&path, &["get", "account:2"]);
     assert_eq!(String::from_utf8_lossy(&get.stdout).trim(), "balance:250");
