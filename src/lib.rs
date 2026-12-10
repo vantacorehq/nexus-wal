@@ -1143,7 +1143,10 @@ mod tests {
         );
         let records = wal.recover_records().unwrap();
         assert_eq!(
-            records.iter().map(|record| record.key.as_str()).collect::<Vec<_>>(),
+            records
+                .iter()
+                .map(|record| record.key.as_str())
+                .collect::<Vec<_>>(),
             vec!["a", "b", "c"]
         );
         assert_eq!(wal.len(), 3);
