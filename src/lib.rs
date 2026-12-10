@@ -1218,6 +1218,36 @@ mod tests {
     }
 
     #[test]
+    fn every_byte_truncation_preserves_only_the_complete_record_prefix() {
+        let first = encode_record("committed", "durable-value").unwrap();
+        let second = encode_record("pending", &"payload".repeat(128)).unwrap();
+        let mut stream = first.clone();
+        stream.extend_from_slice(&second);
+
+        for cut in (first.len() + 1)..stream.len() {
+            let decoded = decode_records(&stream[..cut]);
+            assert_eq!(
+                decoded.records,
+                vec![Record {
+                    key: "committed".to_owned(),
+                    value: "durable-value".to_owned(),
+                }],
+                "unexpected committed prefix at byte offset {cut}"
+            );
+            assert_eq!(
+                decoded.stop,
+                StopReason::Truncated,
+                "truncation at byte offset {cut} was not detected"
+            );
+            assert_eq!(decoded.stop_offset, first.len());
+        }
+
+        let complete = decode_records(&stream);
+        assert_eq!(complete.stop, StopReason::End);
+        assert_eq!(complete.records.len(), 2);
+    }
+
+    #[test]
     fn decoder_handles_large_record_streams() {
         let mut bytes = Vec::new();
         for index in 0..20_000u32 {
