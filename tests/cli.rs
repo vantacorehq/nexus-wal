@@ -69,3 +69,11 @@ fn cli_reports_missing_keys_and_invalid_record_counts() {
 
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn read_only_commands_do_not_create_missing_logs() {
+    let path = path();
+    let missing = run(&path, &["list"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(!path.exists());
+}
