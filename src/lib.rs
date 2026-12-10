@@ -890,7 +890,10 @@ mod tests {
         }
 
         fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
-            if self.fail_next_read.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            if self
+                .fail_next_read
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
                 return Err(io::Error::other("injected read failure"));
             }
             self.inner.read_at(offset, buf)
