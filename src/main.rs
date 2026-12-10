@@ -1,49 +1,83 @@
-//! Small persistence/recovery walkthrough for the NEXUS-WAL library.
+//! NEXUS-WAL command-line interface for appending and inspecting a durable log.
 //!
-//! Run with an optional log path:
-//!   cargo run --release -- [path/to/store.wal]
-//!
-//! The demo seeds a new log once, closes it, and reopens it to verify recovery.
-//! Existing logs are read without appending duplicate sample records.
-
-use std::io;
-use std::path::PathBuf;
+//! Commands:
+//!   nexus-wal <path> put <key> <value>
+//!   nexus-wal <path> get <key>
+//!   nexus-wal <path> list
+//!   nexus-wal <path> check
+//!   nexus-wal <path> truncate <record-count>
 
 use nexus_wal::WalEngine;
+use std::env;
+use std::path::PathBuf;
+use std::process::ExitCode;
 
-fn main() -> io::Result<()> {
-    let path = std::env::args_os()
-        .nth(1)
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err((code, message)) => {
+            eprintln!("nexus-wal: {message}");
+            ExitCode::from(code)
+        }
+    }
+}
+
+fn run() -> Result<(), (u8, String)> {
+    let mut args = env::args_os().skip(1);
+    let path = args
+        .next()
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("nexus_data.wal"));
+        .ok_or_else(|| (2, usage()))?;
+    let command = args
+        .next()
+        .and_then(|value| value.into_string().ok())
+        .ok_or_else(|| (2, usage()))?;
+    let rest = args
+        .map(|value| value.into_string().map_err(|_| (2, "arguments must be valid UTF-8".into())))
+        .collect::<Result<Vec<_>, _>>()?;
 
-    println!("[NEXUS-WAL] Opening {}", path.display());
-    let mut wal = WalEngine::open(&path)?;
-
-    if wal.is_empty() {
-        wal.append_batch(&[
-            ("user:1001", "balance: 5000"),
-            ("user:1002", "balance: 1200"),
-            ("config:network", "mainnet"),
-        ])?;
-        println!("[NEXUS-WAL] Seed records appended and synced.");
-    } else {
-        println!(
-            "[NEXUS-WAL] Existing log contains {} records; leaving it unchanged.",
-            wal.len()
-        );
+    let mut wal = WalEngine::open(&path).map_err(fail)?;
+    match command.as_str() {
+        "put" if rest.len() == 2 => {
+            wal.append(&rest[0], &rest[1]).map_err(fail)?;
+            println!("appended records={}", wal.len());
+        }
+        "get" if rest.len() == 1 => {
+            let records = wal.recover_records().map_err(fail)?;
+            match records.iter().rev().find(|record| record.key == rest[0]) {
+                Some(record) => println!("{}", record.value),
+                None => return Err((1, format!("key not found: {}", rest[0]))),
+            }
+        }
+        "list" if rest.is_empty() => {
+            for (index, record) in wal.recover_records().map_err(fail)?.iter().enumerate() {
+                println!("{}\t{}\t{}", index + 1, record.key, record.value);
+            }
+        }
+        "check" if rest.is_empty() => {
+            let records = wal.recover_records().map_err(fail)?;
+            println!(
+                "valid records={} durable_bytes={}",
+                records.len(),
+                wal.durable_len()
+            );
+        }
+        "truncate" if rest.len() == 1 => {
+            let count = rest[0]
+                .parse::<u64>()
+                .map_err(|_| (2, "record count must be a non-negative integer".into()))?;
+            wal.truncate_to(count).map_err(fail)?;
+            println!("retained records={}", wal.len());
+        }
+        _ => return Err((2, usage())),
     }
-
-    // Drop the first handle before reopening: this demonstrates a real
-    // close/reopen recovery path without pretending to simulate power loss.
-    drop(wal);
-
-    let mut reopened = WalEngine::open(&path)?;
-    let recovered = reopened.recover_records()?;
-    println!("[NEXUS-WAL] Recovered {} records:", recovered.len());
-    for record in &recovered {
-        println!("  [{}] = {}", record.key, record.value);
-    }
-
     Ok(())
+}
+
+fn fail(error: impl std::fmt::Display) -> (u8, String) {
+    (1, error.to_string())
+}
+
+fn usage() -> String {
+    "usage: nexus-wal <path> <put KEY VALUE|get KEY|list|check|truncate COUNT>".into()
 }
