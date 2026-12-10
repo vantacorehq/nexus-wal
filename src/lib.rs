@@ -95,7 +95,7 @@ fn zero_padding_end(buffer: &[u8], offset: usize) -> Option<usize> {
     // Padding is only valid after at least one complete record. Treating a
     // zero-filled first page as padding would silently accept a damaged WAL
     // header/first record as an empty log.
-    if offset == 0 {
+    if offset == 0 || offset % PAGE_SIZE == 0 {
         return None;
     }
     let page_end = (offset / PAGE_SIZE)
@@ -1046,6 +1046,21 @@ mod tests {
         assert_eq!(decoded.stop, StopReason::CrcMismatch);
         assert_eq!(decoded.stop_offset, 0);
         assert!(decoded.records.is_empty());
+    }
+
+    #[test]
+    fn full_zero_page_at_a_page_boundary_is_not_padding() {
+        let value = "x".repeat(PAGE_SIZE - 13);
+        let mut bytes = encode_record("k", &value).unwrap();
+        assert_eq!(bytes.len(), PAGE_SIZE);
+        bytes.resize(PAGE_SIZE * 2, 0);
+        bytes.extend_from_slice(&encode_record("later", "value").unwrap());
+
+        let decoded = decode_records(&bytes);
+        assert_eq!(decoded.stop, StopReason::CrcMismatch);
+        assert_eq!(decoded.stop_offset, PAGE_SIZE);
+        assert_eq!(decoded.records.len(), 1);
+        assert_eq!(decoded.records[0].key, "k");
     }
 
     #[test]
