@@ -37,7 +37,11 @@ fn cli_appends_reads_lists_and_truncates_durable_records() {
     assert!(listing.contains("account:2"));
 
     let check = run(&path, &["check"]);
-    assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
     assert!(String::from_utf8_lossy(&check.stdout).contains("valid records=2"));
 
     let truncate = run(&path, &["truncate", "1"]);
