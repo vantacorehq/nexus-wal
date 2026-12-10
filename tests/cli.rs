@@ -82,6 +82,26 @@ fn cli_reports_missing_keys_and_invalid_record_counts() {
 }
 
 #[test]
+fn list_escapes_control_characters_without_splitting_records() {
+    let path = path();
+    let key = "account\t2\n";
+    let value = "line1\nline2\tend\\tail\u{0001}";
+    let put = run(&path, &["put", key, value]);
+    assert!(put.status.success(), "{}", String::from_utf8_lossy(&put.stderr));
+
+    let list = run(&path, &["list"]);
+    assert!(list.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&list.stdout),
+        "1\taccount\\t2\\n\tline1\\nline2\\tend\\\\tail\\u{1}\n"
+    );
+
+    let get = run(&path, &["get", key]);
+    assert_eq!(String::from_utf8_lossy(&get.stdout), format!("{value}\n"));
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
 fn read_only_commands_do_not_create_missing_logs() {
     let path = path();
     let missing = run(&path, &["list"]);
