@@ -1357,6 +1357,34 @@ mod tests {
     }
 
     #[test]
+    fn decoder_is_total_over_a_deterministic_arbitrary_byte_corpus() {
+        let mut state = 0xa076_1d64_78bd_642fu64;
+        for case in 0..4_096usize {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            let length = (state as usize) % 513;
+            let mut bytes = Vec::with_capacity(length);
+            for index in 0..length {
+                state = state
+                    .wrapping_mul(0x2545_f491_4f6c_dd1d)
+                    .wrapping_add(index as u64);
+                bytes.push((state >> 32) as u8);
+            }
+
+            let decoded = decode_records(&bytes);
+            assert!(
+                decoded.stop_offset <= bytes.len(),
+                "decoder returned an out-of-range offset for corpus case {case}"
+            );
+            assert!(
+                decoded.records.len() <= bytes.len() / 12,
+                "decoder produced more records than the input can contain for case {case}"
+            );
+        }
+    }
+
+    #[test]
     fn decoder_handles_large_record_streams() {
         let mut bytes = Vec::new();
         for index in 0..20_000u32 {
