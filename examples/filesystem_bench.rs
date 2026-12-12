@@ -44,7 +44,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("samples={SAMPLES}");
     println!("architecture={}", std::env::consts::ARCH);
     println!("operating_system={}", std::env::consts::OS);
-    println!("available_parallelism={:?}", std::thread::available_parallelism());
+    println!(
+        "available_parallelism={:?}",
+        std::thread::available_parallelism()
+    );
     println!("rustc=\n{}", String::from_utf8_lossy(&rustc.stdout));
     #[cfg(target_os = "linux")]
     {
