@@ -103,6 +103,18 @@ let mut wal = WalEngine::with_storage(storage)?;
 
 Version 2.0 contains breaking API changes: `encode_record` and `append_buffered` return `io::Result`.
 
+## Reproducible filesystem benchmark
+
+Run the deterministic file-backed group-commit benchmark with:
+
+```bash
+cargo run --release --example filesystem_bench
+```
+
+It uses a fixed 1,000-record batch, 256-byte values, three warmups, and 21 measured samples. Each sample includes file creation/open, one group append, the durability barrier, and close. It reports p50/p95 latency and throughput together with the Rust toolchain and host CPU/kernel metadata where available.
+
+The manually triggered **Reproducible filesystem benchmarks** workflow additionally records runner CPU topology, governor when exposed, and process affinity, then uploads the environment and raw results as a 90-day artifact. Results are specific to the recorded machine and filesystem; they are not universal throughput guarantees.
+
 ## Verification
 
 ```bash
