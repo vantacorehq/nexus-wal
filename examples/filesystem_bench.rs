@@ -84,7 +84,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("latency_p50_us={}", median.as_micros());
     println!("latency_p95_us={}", p95.as_micros());
     println!("records_per_second_p50={:.2}", RECORDS as f64 / seconds);
-    println!("durable_bytes_per_second_p50={:.2}", durable_bytes as f64 / seconds);
+    println!(
+        "durable_bytes_per_second_p50={:.2}",
+        durable_bytes as f64 / seconds
+    );
     println!("method=one_file_per_sample; open+group_append+sync+close included");
     Ok(())
 }
