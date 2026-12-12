@@ -69,9 +69,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let started = Instant::now();
         let mut wal = WalEngine::open(&path)?;
         wal.append_batch(&entries)?;
-        let elapsed = started.elapsed();
         durable_bytes = wal.durable_len();
         drop(wal);
+        let elapsed = started.elapsed();
         fs::remove_file(path)?;
 
         if sample >= WARMUPS {
