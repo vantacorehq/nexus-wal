@@ -121,6 +121,7 @@ The manually triggered **Reproducible filesystem benchmarks** workflow additiona
 cargo test
 cargo clippy -- -D warnings
 cargo fuzz run decode
+cargo fuzz run roundtrip
 ```
 
 Install cargo-fuzz separately before running the fuzz target.
