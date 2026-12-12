@@ -76,7 +76,8 @@ fn real_file_backend_truncates_a_torn_tail_and_keeps_the_committed_prefix() {
         .write(true)
         .open(&path)
         .expect("open WAL for controlled tail truncation");
-    file.set_len(torn_len).expect("truncate inside second frame");
+    file.set_len(torn_len)
+        .expect("truncate inside second frame");
     drop(file);
 
     let mut reopened = WalEngine::open(&path).expect("recover real file backend");
