@@ -1608,6 +1608,21 @@ mod tests {
     }
 
     #[test]
+    fn direct_record_encoder_appends_without_changing_existing_prefix() {
+        let mut stream = b"existing-prefix".to_vec();
+        let prefix_len = stream.len();
+        encode_record_into(&mut stream, "key", "value").unwrap();
+
+        assert_eq!(&stream[..prefix_len], b"existing-prefix");
+        let decoded = decode_records(&stream[prefix_len..]);
+        assert_eq!(decoded.stop, StopReason::End);
+        assert_eq!(decoded.records, vec![Record {
+            key: "key".to_owned(),
+            value: "value".to_owned(),
+        }]);
+    }
+
+    #[test]
     fn deterministic_utf8_record_corpus_roundtrips_through_stream_decoder() {
         let alphabet = ['a', 'Z', '0', '_', '-', 'Ж', '界', '🦀', '\n', '\t'];
         let mut state = 0x243f_6a88_85a3_08d3u64;
