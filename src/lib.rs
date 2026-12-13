@@ -62,27 +62,37 @@ pub struct DecodeResult {
 }
 
 pub fn encode_record(key: &str, value: &str) -> io::Result<Vec<u8>> {
+    let mut encoded = Vec::new();
+    encode_record_into(&mut encoded, key, value)?;
+    Ok(encoded)
+}
+
+/// Append a complete record without allocating an intermediate Vec.
+/// Capacity is reserved before mutating output, so allocation failure leaves
+/// the caller's existing byte stream unchanged.
+fn encode_record_into(output: &mut Vec<u8>, key: &str, value: &str) -> io::Result<()> {
     let key_bytes = key.as_bytes();
     let value_bytes = value.as_bytes();
     let key_len = u32::try_from(key_bytes.len())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "key exceeds u32 length"))?;
     let value_len = u32::try_from(value_bytes.len())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "value exceeds u32 length"))?;
-    let capacity = 12usize
+    let record_len = 12usize
         .checked_add(key_bytes.len())
         .and_then(|n| n.checked_add(value_bytes.len()))
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "record length overflow"))?;
-    let mut payload = Vec::new();
-    payload
-        .try_reserve_exact(capacity)
+    output
+        .try_reserve(record_len)
         .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
-    payload.extend_from_slice(&key_len.to_le_bytes());
-    payload.extend_from_slice(&value_len.to_le_bytes());
-    payload.extend_from_slice(key_bytes);
-    payload.extend_from_slice(value_bytes);
-    let checksum = crc32(&payload);
-    payload.extend_from_slice(&checksum.to_le_bytes());
-    Ok(payload)
+
+    let start = output.len();
+    output.extend_from_slice(&key_len.to_le_bytes());
+    output.extend_from_slice(&value_len.to_le_bytes());
+    output.extend_from_slice(key_bytes);
+    output.extend_from_slice(value_bytes);
+    let checksum = crc32(&output[start..]);
+    output.extend_from_slice(&checksum.to_le_bytes());
+    Ok(())
 }
 
 fn read_u32(buf: &[u8], offset: usize) -> Option<u32> {
@@ -611,11 +621,7 @@ impl<S: Storage> WalEngine<S> {
         let mut batch = Vec::new();
         let mut count = 0u64;
         for &(key, value) in entries {
-            let record = encode_record(key, value)?;
-            batch
-                .try_reserve(record.len())
-                .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
-            batch.extend_from_slice(&record);
+            encode_record_into(&mut batch, key, value)?;
             count = count.checked_add(1).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidInput, "batch record count overflow")
             })?;
