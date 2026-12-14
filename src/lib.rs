@@ -1616,10 +1616,13 @@ mod tests {
         assert_eq!(&stream[..prefix_len], b"existing-prefix");
         let decoded = decode_records(&stream[prefix_len..]);
         assert_eq!(decoded.stop, StopReason::End);
-        assert_eq!(decoded.records, vec![Record {
-            key: "key".to_owned(),
-            value: "value".to_owned(),
-        }]);
+        assert_eq!(
+            decoded.records,
+            vec![Record {
+                key: "key".to_owned(),
+                value: "value".to_owned(),
+            }]
+        );
     }
 
     #[test]
