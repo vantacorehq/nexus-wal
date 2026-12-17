@@ -1179,7 +1179,10 @@ mod tests {
         assert!(wal.append("blocked", "must-not-write").is_err());
 
         let recovered = wal.recover_records().unwrap();
-        assert!(recovered.is_empty(), "a torn first frame must not be replayed");
+        assert!(
+            recovered.is_empty(),
+            "a torn first frame must not be replayed"
+        );
         assert!(!wal.is_poisoned());
         assert_eq!(wal.len(), 0);
         assert_eq!(wal.durable_len(), 0);
