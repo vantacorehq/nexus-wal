@@ -1165,6 +1165,33 @@ mod tests {
     }
 
     #[test]
+    fn partial_append_failure_discards_uncertain_tail_and_allows_reuse_after_recovery() {
+        let storage = FailingStorage {
+            inner: FaultyStorage::new(FaultConfig::default()),
+            fail_next_write: true,
+            fail_next_sync: false,
+        };
+        let mut wal = WalEngine::with_storage(storage).unwrap();
+
+        let error = wal.append("uncertain", &"payload".repeat(128)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert!(wal.is_poisoned());
+        assert!(wal.append("blocked", "must-not-write").is_err());
+
+        let recovered = wal.recover_records().unwrap();
+        assert!(recovered.is_empty(), "a torn first frame must not be replayed");
+        assert!(!wal.is_poisoned());
+        assert_eq!(wal.len(), 0);
+        assert_eq!(wal.durable_len(), 0);
+
+        wal.append("after-recovery", "healthy").unwrap();
+        let recovered = wal.recover_records().unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].key, "after-recovery");
+        assert_eq!(recovered[0].value, "healthy");
+    }
+
+    #[test]
     fn failed_truncate_rewrite_restores_previous_committed_records() {
         let storage = FailingStorage {
             inner: FaultyStorage::new(FaultConfig::default()),
