@@ -1173,7 +1173,9 @@ mod tests {
         };
         let mut wal = WalEngine::with_storage(storage).unwrap();
 
-        let error = wal.append("uncertain", &"payload".repeat(1024)).unwrap_err();
+        let error = wal
+            .append("uncertain", &"payload".repeat(1024))
+            .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Other);
         assert!(wal.is_poisoned());
         assert!(wal.append("blocked", "must-not-write").is_err());
