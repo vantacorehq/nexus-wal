@@ -1,5 +1,9 @@
 # NEXUS-WAL
 
+
+<p align="center">
+  <img src="docs/architecture.svg" alt="Durable write path" width="100%">
+</p>
 A dependency-free Rust write-ahead log with checksummed records, group commit, and deterministic recovery.
 
 NEXUS-WAL stores length-prefixed records with CRC-32 checksums. Buffered appends can be committed behind an explicit durability barrier, and recovery reconstructs the valid log prefix after an interrupted write.
