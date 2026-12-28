@@ -132,6 +132,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     println!("recovery_verified_records={RECORDS}");
     println!("recovery_checksum={expected_checksum:016x}");
-    println!("method=one_file_per_sample; open+group_append+sync+close timed; reopen+recovery verified");
+    println!(
+        "method=one_file_per_sample; open+group_append+sync+close timed; reopen+recovery verified"
+    );
     Ok(())
 }
