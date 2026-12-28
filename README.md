@@ -1,5 +1,8 @@
 # NEXUS-WAL
 
+> **Run:** `cargo run --release -- data.wal put user:42 '{"balance":100}'`
+> **Benchmark:** `cargo run --release --example filesystem_bench`
+> **Performance figures:** the benchmark prints p50/p95 latency and throughput for 1,000 records with 256-byte values (3 warmups, 21 measured samples). Exact results depend on the host, filesystem, and storage device; no verified numeric run artifact is currently published in this README.
 
 <p align="center">
   <img src="docs/architecture.svg" alt="Durable write path" width="100%">
@@ -44,7 +47,7 @@ use nexus_wal::WalEngine;
 fn main() -> Result<(), std::io::Error> {
     let mut wal = WalEngine::open("data.wal")?;
 
-    wal.append("user:42", r#"{"balance":100}"#)?;
+    wal.append("user:42", r#"{ "balance":100 }"#)?;
     wal.append_batch(&[
         ("evt:1", "created"),
         ("evt:2", "updated"),
