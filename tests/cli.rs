@@ -68,17 +68,17 @@ fn cli_appends_reads_lists_and_truncates_durable_records() {
 
 #[test]
 fn cli_batch_put_commits_multiple_records_and_rejects_incomplete_pairs() {
-    let path = path();
-    let batch = run(&path, &["put-batch", "account:1", "100", "account:2", "250", "account:3", "900"]);
+    let wal_path = path();
+    let batch = run(&wal_path, &["put-batch", "account:1", "100", "account:2", "250", "account:3", "900"]);
     assert!(batch.status.success(), "{}", String::from_utf8_lossy(&batch.stderr));
     let output = String::from_utf8_lossy(&batch.stdout);
     assert!(output.contains("appended batch=3 records=3"));
 
-    let get = run(&path, &["get", "account:2"]);
+    let get = run(&wal_path, &["get", "account:2"]);
     assert_eq!(String::from_utf8_lossy(&get.stdout).trim(), "250");
-    let check = run(&path, &["check"]);
+    let check = run(&wal_path, &["check"]);
     assert!(String::from_utf8_lossy(&check.stdout).contains("valid records=3"));
-    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(wal_path);
 
     let invalid_path = path();
     let invalid = run(&invalid_path, &["put-batch", "orphan-key"]);
