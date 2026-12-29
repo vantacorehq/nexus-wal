@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const RECORDS: usize = 1_000;
 const VALUE_BYTES: usize = 256;
-const SAMPLES: usize = 21;
+const SAMPLES: usize = 1_001;
 const WARMUPS: usize = 3;
 
 fn temporary_path(sample: usize) -> PathBuf {
@@ -121,10 +121,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     samples.sort_unstable();
     let median = percentile(&samples, 0.50);
     let p95 = percentile(&samples, 0.95);
+    let p99 = percentile(&samples, 0.99);
+    let p999 = percentile(&samples, 0.999);
     let seconds = median.as_secs_f64();
     println!("durable_bytes_per_sample={durable_bytes}");
     println!("latency_p50_us={}", median.as_micros());
     println!("latency_p95_us={}", p95.as_micros());
+    println!("latency_p99_us={}", p99.as_micros());
+    println!("latency_p999_us={}", p999.as_micros());
     println!("records_per_second_p50={:.2}", RECORDS as f64 / seconds);
     println!(
         "durable_bytes_per_second_p50={:.2}",
