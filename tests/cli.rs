@@ -98,7 +98,10 @@ fn cli_batch_put_commits_multiple_records_and_rejects_incomplete_pairs() {
     let invalid_path = path();
     let invalid = run(&invalid_path, &["put-batch", "orphan-key"]);
     assert_eq!(invalid.status.code(), Some(2));
-    assert!(!invalid_path.exists(), "invalid batch must not create a WAL");
+    assert!(
+        !invalid_path.exists(),
+        "invalid batch must not create a WAL"
+    );
 }
 
 #[test]
