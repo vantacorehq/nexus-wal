@@ -62,8 +62,12 @@ fn run() -> Result<(), (u8, String)> {
                 .map(|pair| (pair[0].as_str(), pair[1].as_str()))
                 .collect();
             wal.append_batch(&entries).map_err(fail)?;
-            println!("appended batch={} records={} durable_bytes={}",
-                entries.len(), wal.len(), wal.durable_len());
+            println!(
+                "appended batch={} records={} durable_bytes={}",
+                entries.len(),
+                wal.len(),
+                wal.durable_len()
+            );
         }
         "get" if rest.len() == 1 => {
             let records = wal.recover_records().map_err(fail)?;
