@@ -2,12 +2,8 @@
 
 > **Run:** `cargo run --release -- data.wal put user:42 '{"balance":100}'`
 > **Benchmark:** `cargo run --release --example filesystem_bench`
-> **Workload:** 1,000 records × 256-byte values, 3 warmups, 21 measured samples. Reports p50/p95 latency and throughput; every sample is reopened and recovery-verified against the exact input records and checksum.
+> **Workload:** 1,000 records × 256-byte values, 3 warmups, 1,001 measured samples. Reports p50/p95/p99/p99.9 latency and p50 throughput; every sample is reopened and recovery-verified against the exact input records and checksum.
 > **Performance figures:** machine/filesystem-specific output; no unverified fixed throughput number is published.
-
-> **Run:** `cargo run --release -- data.wal put user:42 '{"balance":100}'`
-> **Benchmark:** `cargo run --release --example filesystem_bench`
-> **Performance figures:** the benchmark prints p50/p95 latency and throughput for 1,000 records with 256-byte values (3 warmups, 21 measured samples). Exact results depend on the host, filesystem, and storage device; no verified numeric run artifact is currently published in this README.
 
 <p align="center">
   <img src="docs/architecture.svg" alt="Durable write path" width="100%">
