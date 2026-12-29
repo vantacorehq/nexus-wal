@@ -69,8 +69,23 @@ fn cli_appends_reads_lists_and_truncates_durable_records() {
 #[test]
 fn cli_batch_put_commits_multiple_records_and_rejects_incomplete_pairs() {
     let wal_path = path();
-    let batch = run(&wal_path, &["put-batch", "account:1", "100", "account:2", "250", "account:3", "900"]);
-    assert!(batch.status.success(), "{}", String::from_utf8_lossy(&batch.stderr));
+    let batch = run(
+        &wal_path,
+        &[
+            "put-batch",
+            "account:1",
+            "100",
+            "account:2",
+            "250",
+            "account:3",
+            "900",
+        ],
+    );
+    assert!(
+        batch.status.success(),
+        "{}",
+        String::from_utf8_lossy(&batch.stderr)
+    );
     let output = String::from_utf8_lossy(&batch.stdout);
     assert!(output.contains("appended batch=3 records=3"));
 
