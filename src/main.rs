@@ -40,11 +40,14 @@ fn run() -> Result<(), (u8, String)> {
 
     if !matches!(
         command.as_str(),
-        "put" | "get" | "list" | "check" | "truncate"
+        "put" | "put-batch" | "get" | "list" | "check" | "truncate"
     ) {
         return Err((2, usage()));
     }
-    if command != "put" && !path.is_file() {
+    if command == "put-batch" && (rest.is_empty() || rest.len() % 2 != 0) {
+        return Err((2, usage()));
+    }
+    if !matches!(command.as_str(), "put" | "put-batch") && !path.is_file() {
         return Err((1, format!("WAL does not exist: {}", path.display())));
     }
     let mut wal = WalEngine::open(&path).map_err(fail)?;
@@ -52,6 +55,19 @@ fn run() -> Result<(), (u8, String)> {
         "put" if rest.len() == 2 => {
             wal.append(&rest[0], &rest[1]).map_err(fail)?;
             println!("appended records={}", wal.len());
+        }
+        "put-batch" => {
+            let entries: Vec<(&str, &str)> = rest
+                .chunks_exact(2)
+                .map(|pair| (pair[0].as_str(), pair[1].as_str()))
+                .collect();
+            wal.append_batch(&entries).map_err(fail)?;
+            println!(
+                "appended batch={} records={} durable_bytes={}",
+                entries.len(),
+                wal.len(),
+                wal.durable_len()
+            );
         }
         "get" if rest.len() == 1 => {
             let records = wal.recover_records().map_err(fail)?;
@@ -114,5 +130,5 @@ fn fail(error: impl std::fmt::Display) -> (u8, String) {
 }
 
 fn usage() -> String {
-    "usage: nexus-wal <path> <put KEY VALUE|get KEY|list|check|truncate COUNT>".into()
+    "usage: nexus-wal <path> <put KEY VALUE|put-batch KEY VALUE [KEY VALUE ...]|get KEY|list|check|truncate COUNT>".into()
 }

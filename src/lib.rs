@@ -618,22 +618,43 @@ impl<S: Storage> WalEngine<S> {
     /// torn storage write, recovery may retain a complete prefix of the batch.
     pub fn append_batch(&mut self, entries: &[(&str, &str)]) -> io::Result<()> {
         self.ensure_healthy()?;
-        let mut batch = Vec::new();
-        let mut count = 0u64;
-        for &(key, value) in entries {
-            encode_record_into(&mut batch, key, value)?;
-            count = count.checked_add(1).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "batch record count overflow")
-            })?;
-        }
+
+        let count = u64::try_from(entries.len()).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidInput, "batch record count overflow")
+        })?;
         let next_records = self
             .records
             .checked_add(count)
             .ok_or_else(|| io::Error::other("WAL record counter exhausted"))?;
+
+        // Size and validate the complete batch before touching pending bytes.
+        // One reservation replaces the temporary batch Vec plus its later copy.
+        let additional = entries.iter().try_fold(0usize, |total, &(key, value)| {
+            u32::try_from(key.len()).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidInput, "key exceeds u32 length")
+            })?;
+            u32::try_from(value.len()).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidInput, "value exceeds u32 length")
+            })?;
+            total
+                .checked_add(12)
+                .and_then(|size| size.checked_add(key.len()))
+                .and_then(|size| size.checked_add(value.len()))
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "batch length overflow"))
+        })?;
         self.pending
-            .try_reserve(batch.len())
+            .try_reserve(additional)
             .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
-        self.pending.extend_from_slice(&batch);
+
+        // Roll back the in-memory group if any record cannot be encoded.
+        // Publish the record count only after the complete batch is appended.
+        let original_len = self.pending.len();
+        for &(key, value) in entries {
+            if let Err(error) = encode_record_into(&mut self.pending, key, value) {
+                self.pending.truncate(original_len);
+                return Err(error);
+            }
+        }
         self.records = next_records;
         self.flush()
     }
