@@ -640,9 +640,7 @@ impl<S: Storage> WalEngine<S> {
                 .checked_add(12)
                 .and_then(|size| size.checked_add(key.len()))
                 .and_then(|size| size.checked_add(value.len()))
-                .ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidInput, "batch length overflow")
-                })
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "batch length overflow"))
         })?;
         self.pending
             .try_reserve(additional)
