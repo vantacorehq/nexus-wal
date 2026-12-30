@@ -15,6 +15,7 @@ fn unique_wal_path(label: &str) -> std::path::PathBuf {
 }
 
 #[test]
+#[ignore]
 fn child_process_writer() {
     let Ok(path) = std::env::var("NEXUS_WAL_CHILD_PATH") else {
         return;
