@@ -39,6 +39,7 @@ fn process_exit_recovers_only_records_covered_by_a_durability_barrier() {
     let status = Command::new(executable)
         .arg("--exact")
         .arg("child_process_writer")
+        .arg("--ignored")
         .arg("--nocapture")
         .env("NEXUS_WAL_CHILD_PATH", &path)
         .status()
